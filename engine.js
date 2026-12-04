@@ -5,6 +5,7 @@
 // v3 新增：8 張花牌（共144張，id 136-143 = 春夏秋冬梅蘭菊竹）、補花（含開局與連續補花，從牌尾補）、
 //   正花／花槓／八仙過海／七搶一、三元牌（每組中發白刻/槓 1 台，大小三元不另計）、搶槓（加槓時可搶，+1台）。
 const CFG = { base: 1, ronMult: 2, seeWind: false };
+const AI2 = require('./ai');
 const CATN = ['萬子', '筒子', '條子', '字牌'];
 const ty = id => id >> 2, cat = t => t < 9 ? 0 : t < 18 ? 1 : t < 27 ? 2 : 3;
 const FN = '春夏秋冬梅蘭菊竹', isF = id => id >= 136, fname = id => FN[id - 136];
@@ -54,12 +55,12 @@ class Aborted extends Error { }
 class Game {
   // io: { decide(seat, req) -> Promise<answer>, update(), event(ev), isHuman(seat) }
   constructor(o) {
-    this.io = o.io; this.speed = o.speed ?? 1; this.chi = o.chi !== false; this.rng = o.rng || Math.random;
+    this.io = o.io; this.speed = o.speed ?? 1; this.chi = o.chi !== false; this.rng = o.rng || Math.random; this.aiLevels = o.aiLevels || [2, 2, 2, 2];
     this.dead = false; this.hands = 0;
     this.S = {
       h: [[], [], [], []], m: [[], [], [], []], d: [[], [], [], []], wall: [], dealer: 0, rw: 0, hi: 0, run: 0, nd: 0, call: 0, ld: -1, kb: 0,
       tn: [0, 0, 0, 0], lk: [0, 0, 0, 0], dw: -1, sc: [0, 0, 0, 0], names: o.names.slice(), cur: -1, lastD: -1, lastId: -1, rv: 0,
-      phase: 'idle', msg: '', res: null, sel: [0, 0, 0, 0], xinfo: null, f: [[], [], [], []]
+      phase: 'idle', msg: '', res: null, sel: [0, 0, 0, 0], xinfo: null, f: [[], [], [], []], dh: [], lkAt: [-1, -1, -1, -1]
     };
   }
   chk() { if (this.dead) throw new Aborted('aborted') }
@@ -78,13 +79,17 @@ class Game {
     if (p === 3) v -= S.d.flat().filter(x => ty(x) === t).length * .7;
     return v + this.rng() * (p === 2 ? .4 : .8)
   }
-  aiPick(seat, c) {
+  // v4：預設使用 ai.js（向聽數牌效＋防守）；aiLevels[seat] === 1 時使用舊版（供模擬對戰比較）
+  aiPick(seat, c) { return this.aiLevels[seat] === 1 ? this.aiPickV1(seat, c) : AI2.pick4(this.S, seat, c) }
+  aiDiscard(t) { return this.aiLevels[t] === 1 ? this.aiDiscardV1(t) : AI2.chooseDiscard(this.S, t, this.S.h[t], true) }
+  ai(seat, req) { return this.aiLevels[seat] === 1 ? this.aiV1(seat, req) : AI2.decide(this, seat, req) }
+  aiPickV1(seat, c) {
     const h = this.S.h[seat], s = [...h].sort((a, b) => this.val(seat, h, a) - this.val(seat, h, b));
     if (c == null) return s.slice(0, 4); const must = s.filter(x => cat(ty(x)) === c);
     if (must.length >= 4) return must.slice(0, 4);
     return [...must, ...s.filter(x => !must.includes(x)).slice(0, 4 - must.length)]
   }
-  aiDiscard(t) {
+  aiDiscardV1(t) {
     const h = this.S.h[t], seen = new Set(); let best = null, bw = 0, bv = 1e9;
     for (const x of h) {
       const k = ty(x); if (seen.has(k)) continue; seen.add(k); const rest = h.filter(y => y !== x);
@@ -93,15 +98,15 @@ class Game {
     }
     return best != null ? best : h.reduce((m, x) => this.val(t, h, x) < this.val(t, h, m) ? x : m, h[0])
   }
-  ai(seat, req) {
+  aiV1(seat, req) {
     const S = this.S;
     switch (req.t) {
-      case 'pick': return this.aiPick(seat, req.c);
+      case 'pick': return this.aiPickV1(seat, req.c);
       case 'target': return req.opts[this.rng() * req.opts.length | 0];
       case 'cat': return this.rng() * 4 | 0;
       case 'tsumo': return true;
       case 'kong': return 0;
-      case 'discard': return { id: this.aiDiscard(seat), ting: false };
+      case 'discard': return { id: this.aiDiscardV1(seat), ting: false };
       case 'claim': {
         if (req.hu) return { a: 'hu' };
         if (req.kong) return { a: 'kong' };
@@ -186,7 +191,7 @@ class Game {
     const deck = [...Array(144).keys()];
     for (let i = 143; i > 0; i--) { const j = this.rng() * (i + 1) | 0;[deck[i], deck[j]] = [deck[j], deck[i]] }
     for (let s = 0; s < 4; s++) { S.h[s] = deck.splice(0, s === S.dealer ? 17 : 16); S.m[s] = []; S.d[s] = [] }
-    Object.assign(S, { wall: deck, nd: 0, call: 0, ld: -1, kb: 0, tn: [0, 0, 0, 0], lk: [0, 0, 0, 0], dw: -1, rv: 0, lastD: -1, lastId: -1, cur: -1, res: null, phase: 'x1', sel: [0, 0, 0, 0], xinfo: null, f: [[], [], [], []] });
+    Object.assign(S, { wall: deck, nd: 0, call: 0, ld: -1, kb: 0, tn: [0, 0, 0, 0], lk: [0, 0, 0, 0], dw: -1, rv: 0, lastD: -1, lastId: -1, cur: -1, res: null, phase: 'x1', sel: [0, 0, 0, 0], xinfo: null, f: [[], [], [], []], dh: [], lkAt: [-1, -1, -1, -1] });
     this.ev({ k: 'deal' });
     // 開局補花（莊家起依序，補進的若又是花則繼續補）
     if (await this.dealFlowers(S.dealer)) return;
@@ -243,8 +248,9 @@ class Game {
         if (!S.h[t].includes(id) || (dec && !tenp(S.h[t].filter(y => y !== id)))) { id = this.aiDiscard(t); dec = false }
       }
       const wasHum = this.hum(t);
-      S.h[t] = S.h[t].filter(x => x !== id); S.d[t].push(id); S.lastD = t; S.lastId = id; S.nd++; S.dw = -1; if (dec) S.lk[t] = 1;
+      const wasLk = S.lk[t]; S.h[t] = S.h[t].filter(x => x !== id); S.d[t].push(id); S.dh.push([t, ty(id)]); S.lastD = t; S.lastId = id; S.nd++; S.dw = -1; if (dec) S.lk[t] = 1;
       if ((!wasHum || dec) && !S.call && S.nd <= 8 && !S.tn[t] && tenp(S.h[t])) { S.tn[t] = S.nd === 1 && t === S.dealer ? 2 : 1; S.lk[t] = 1 }
+      if (!wasLk && S.lk[t]) S.lkAt[t] = S.dh.length // 喊聽後才打出的牌（且沒人胡）對他是安全牌，給電腦防守用
       this.ev({ k: 'discard', seat: t, id, ting: !!S.lk[t] && (dec || S.tn[t] > 0) }); this.upd();
       // 吃碰槓胡（同時詢問，優先序：胡 > 碰/槓 > 吃；同級依出牌後順位）
       const tt = ty(id), order = [1, 2, 3].map(k => (t + k) % 4), reqs = {};

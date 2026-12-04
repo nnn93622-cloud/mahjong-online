@@ -1,0 +1,22 @@
+{
+ "sets": 400,
+ "hands": 10302,
+ "drawGames": 91,
+ "newAI": {
+  "avgScorePerHand": 0.856,
+  "winRate": "30.77%",
+  "zimo": 1607,
+  "dealInRate": "16.34%",
+  "avgTaiPerWin": 3.65,
+  "totalScore": 17630
+ },
+ "oldAI": {
+  "avgScorePerHand": -0.856,
+  "winRate": "18.79%",
+  "zimo": 899,
+  "dealInRate": "21.06%",
+  "avgTaiPerWin": 3.76,
+  "totalScore": -17630
+ },
+ "ms": 119523
+}

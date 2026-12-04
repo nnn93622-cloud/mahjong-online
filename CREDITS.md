@@ -11,6 +11,8 @@
 | 桌布絨布質感、木框、按鈕、喊牌／胡牌特效、彩帶 | 自製 CSS / SVG 濾鏡（feTurbulence 雜訊）/ Canvas | 本專案 | 自有 | `public/style.css`、`public/app.js` |
 | 音效（摸打牌聲、吃碰槓聽胡、胡牌樂句、輪到你提示） | Web Audio API 即時合成，無任何外部音檔 | 本專案 | 自有 | `public/app.js`（SND 物件） |
 | WebSocket 函式庫 | ws 8 | ws contributors | MIT | https://github.com/websockets/ws |
+| Postgres 連線（帳號／戰績） | pg 8 | Brian Carlson 等 | MIT | https://github.com/brianc/node-postgres |
+| 電腦 AI（向聽數、牌效、防守） | 自行撰寫（`ai.js`）；向聽數結果與 garyleung142857/mahjong-tile-efficiency（MIT，未隨附）交叉比對 6 萬手驗證 | 本專案 | 自有 | `ai.js` |
 
 說明：
 - 本作品沒有使用任何「神來也麻將」的美術、商標、名稱或音效，只參考了它的操作流程（大廳 → 房間 → 牌局、大型動作按鈕、動畫回饋）。

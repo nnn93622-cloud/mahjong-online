@@ -1,0 +1,14 @@
+<!DOCTYPE html>
+<html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>排行榜・美式換牌台灣麻將</title><link rel="icon" href="assets/tiles/t31.svg"><link rel="stylesheet" href="style.css"></head>
+<body><div class="scr" style="display:flex;flex-direction:column;align-items:center;gap:12px;padding:16px">
+<h1>🏆 排行榜</h1><div class="card wide"><div id="lbBody" class="lb">載入中…</div><a class="btn gold big" href="/" style="text-align:center;text-decoration:none">回大廳打一局</a></div>
+<small style="opacity:.7">積分＝每局輸贏台分加總；只記錄登入帳號的牌局</small></div>
+<script>
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const pct = (a, b) => b ? Math.round(a / b * 100) + '%' : '-';
+fetch('/api/leaderboard', { cache: 'no-store' }).then(r => r.json()).then(j => {
+  const t = j.top || []; document.getElementById('lbBody').innerHTML = !t.length ? '還沒有紀錄' :
+    `<table><tr><th>#</th><th>玩家</th><th>積分</th><th>局</th><th>胡</th><th>自摸</th><th>放槍</th><th>台</th></tr>${t.map((u, i) => `<tr><td>${i + 1}</td><td><img src="assets/avatars/a${(u.av | 0) % 12}.svg" alt="">${esc(u.name)}</td><td>${u.score > 0 ? '+' : ''}${u.score}</td><td>${u.games}</td><td>${u.wins}<small>${pct(u.wins, u.games)}</small></td><td>${u.zimo}</td><td>${u.dealIns}</td><td>${u.tai}</td></tr>`).join('')}</table>`
+}).catch(() => document.getElementById('lbBody').textContent = '讀取失敗');
+</script></body></html>

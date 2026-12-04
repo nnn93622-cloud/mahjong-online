@@ -10,19 +10,22 @@
   <div class="logo"><div class="lt l1"></div><div class="lt l2"></div><div class="lt l3"></div></div>
   <h1>美式換牌台灣麻將</h1>
   <div class="sub">好友連線版・台灣16張・三階段換牌</div>
+  <div id="invite" class="invite hide"></div>
   <div class="card">
-    <label>暱稱</label>
+    <div id="acct" class="acct"></div>
+    <label id="nickL">暱稱</label>
     <input id="nick" maxlength="8" placeholder="輸入暱稱" autocomplete="off">
     <label>選擇頭像</label>
     <div id="avs" class="avs"></div>
     <button class="btn gold big" id="bCreate">建立房間</button>
     <div class="or"><span>或輸入房號加入</span></div>
-    <div class="joinrow"><input id="code" inputmode="numeric" maxlength="6" placeholder="4位數房號" autocomplete="off"><button class="btn green" id="bJoin">加入</button></div>
+    <div class="joinrow"><input id="code" inputmode="numeric" maxlength="6" placeholder="房號" autocomplete="off"><button class="btn green" id="bJoin">加入</button></div>
     <div id="lerr" class="err"></div>
   </div>
   <details class="rules"><summary>規則簡介</summary>
     <p>台灣16張麻將（含8張花牌，共144張）。摸到花牌（春夏秋冬梅蘭菊竹）要亮出並從牌尾補牌，開局也先補花。開局三階段換牌：①每人交4張給下家；②莊家指定一位玩家與一個牌類（萬/筒/條/字），對方須優先交出該類牌；③另外兩家沿用同牌類互換。之後依序摸打，可吃（僅上家打出的牌，房主可關閉）、碰、槓（明槓、暗槓、加槓）、自摸、榮胡（五組面子＋一對將，或八小對）。別人加槓的那張牌你剛好能胡，可以「搶槓」（+1台，暗槓不能搶）。按「聽」喊聽後手牌鎖定；首打或前8張內聽牌算天聽／地聽。新增台數：三元牌（中／發／白每組刻子或槓 1 台，成立小三元4台／大三元8台時不另計）、正花（自己門風的花每張 1 台：東=春梅、南=夏蘭、西=秋菊、北=冬竹）、花槓（同一組4張齊全 2 台，含該組正花）、搶槓 1 台、八仙過海（集滿8張花直接胡，8台，三家付）、七搶一（有7張花時別人摸到第8張，直接胡他，8台，由他付）。無字無花與平胡都須沒有花牌。牌摸完流局。空位由電腦補上，斷線時電腦會暫時代打，回來即可接手。</p>
   </details>
+  <div class="row c"><button class="btn" id="bLb">🏆 排行榜</button></div>
   <a class="credits" href="CREDITS.md" target="_blank">素材授權 Credits</a>
 </div>
 
@@ -60,6 +63,7 @@
   <div id="ovl" class="hide"></div>
   <div id="menu" class="hide"><div class="card"><h3>選單</h3><button class="btn" id="mResume">繼續遊戲</button><button class="btn" id="mRules">規則簡介</button><button class="btn red" id="mLeave">離開牌局（由電腦接手）</button></div></div>
 </div>
+<div id="dlg" class="dlg hide"><div class="card" id="dlgBody"></div></div>
 <div id="toast" class="hide"></div>
 <script src="app.js"></script>
 </body></html>

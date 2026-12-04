@@ -5,13 +5,17 @@
   "description": "美式換牌台灣麻將・好友連線版（台灣16張含花牌，伺服器權威 WebSocket）",
   "main": "server.js",
   "scripts": {
-    "start": "node server.js"
+    "start": "node server.js",
+    "test": "node tests/unit-tai.js && node tests/unit-ai.js",
+    "sim": "node tests/sim.js 5000",
+    "duel": "node tests/duel.js 200"
   },
   "engines": {
     "node": ">=24.0.0 <25.0.0"
   },
   "license": "UNLICENSED",
   "dependencies": {
-    "ws": "^8.18.0"
+    "ws": "^8.18.0",
+    "pg": "^8.16.0"
   }
 }

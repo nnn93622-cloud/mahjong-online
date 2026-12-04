@@ -3,6 +3,8 @@
 const http = require('http'), fs = require('fs'), path = require('path'), zlib = require('zlib'), crypto = require('crypto');
 const { WebSocketServer } = require('ws');
 const { Game, Aborted } = require('./engine');
+const { Accounts, pub } = require('./store');
+let accounts = new Accounts();
 const PORT = +process.env.PORT || 18780, SPEED = process.env.SPEED != null ? +process.env.SPEED : 1;
 const PUB = path.join(__dirname, 'public');
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.json': 'application/json', '.ico': 'image/x-icon', '.webmanifest': 'application/manifest+json', '.md': 'text/plain; charset=utf-8' };
@@ -10,7 +12,12 @@ const cache = new Map();
 let shuttingDown = false;
 function serve(req, res) {
   let u = decodeURIComponent((req.url || '/').split('?')[0]);
-  if (u === '/healthz') { res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }); return res.end(JSON.stringify({ ok: !shuttingDown, rooms: rooms.size, clients: wss.clients.size, uptime: Math.round(process.uptime()) })) }
+  if (u === '/healthz') { res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }); return res.end(JSON.stringify({ ok: !shuttingDown, rooms: rooms.size, clients: wss.clients.size, uptime: Math.round(process.uptime()), store: accounts.kind })) }
+  if (u === '/api/leaderboard') {
+    accounts.top(50).then(top => { res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' }); res.end(JSON.stringify({ store: accounts.kind, top })) })
+      .catch(e => { console.error('leaderboard', e.message); res.writeHead(500); res.end('{"error":"db"}') }); return
+  }
+  if (u === '/leaderboard') u = '/leaderboard.html';
   if (u === '/' ) u = '/index.html';
   if (u === '/CREDITS.md') { const b = fs.readFileSync(path.join(__dirname, 'CREDITS.md')); res.writeHead(200, { 'Content-Type': TYPES['.md'] }); return res.end(b) }
   const f = path.normalize(path.join(PUB, u));
@@ -35,7 +42,7 @@ const AID = { pick: 400, target: 600, cat: 400, discard: 650, claim: 0, kong: 30
 function newCode() { for (; ;) { const c = String(1000 + crypto.randomInt(9000)); if (!rooms.has(c)) return c } }
 function roomInfo(r, tok) {
   return { code: r.code, started: r.started, chi: r.chi, host: r.host === tok,
-    seats: r.seats.map((x, i) => x ? { name: x.name, av: x.av, ai: !x.tok, on: x.tok ? isOn(x.tok) : true, you: x.tok === tok, host: x.tok === r.host, seat: i } : null) }
+    seats: r.seats.map((x, i) => x ? { name: x.name, av: x.av, ai: !x.tok, acct: !!x.uid, on: x.tok ? isOn(x.tok) : true, you: x.tok === tok, host: x.tok === r.host, seat: i } : null) }
 }
 function isOn(tok) { const s = sessions.get(tok); return !!(s && s.ws && s.ws.readyState === 1) }
 function roomBroadcast(r) { r.seats.forEach(x => { if (x && x.tok) { const s = sessions.get(x.tok); s && send(s.ws, { k: 'room', room: roomInfo(r, x.tok) }) } }) }
@@ -61,7 +68,7 @@ function startGame(r) {
   const io = {
     isHuman: s => !!(r.seats[s].tok && isOn(r.seats[s].tok)),
     update: () => pushState(r),
-    event: e => { r.evq.push(e); pushState(r) },
+    event: e => { r.evq.push(e); pushState(r); if (e.k === 'win' || e.k === 'drawgame') recordHand(r) },
     decide: (s, req) => new Promise(resolve => {
       const x = r.seats[s];
       if (!io.isHuman(s)) { const d = (AID[req.t] || 0) * SPEED; const f = () => resolve(r.game.dead ? null : r.game.ai(s, req)); return d ? setTimeout(f, d) : setImmediate(f) }
@@ -87,7 +94,7 @@ function leaveRoom(s) {
   const r = rooms.get(s.code); s.code = null; if (!r) return;
   const i = seatOf(r, s.token); if (i < 0) return;
   if (!r.started) r.seats[i] = null;
-  else { r.seats[i].tok = null; r.seats[i].name += '(電腦代打)'; const p = r.prompts.get(i); p && p.ai(); pushState(r) }
+  else { r.seats[i].tok = null; r.seats[i].uid = null; r.seats[i].name += '(電腦代打)'; const p = r.prompts.get(i); p && p.ai(); pushState(r) }
   if (r.host === s.token) { const nx = r.seats.find(x => x && x.tok); r.host = nx ? nx.tok : null }
   if (!r.seats.some(x => x && x.tok)) return destroyRoom(r, '房間已無玩家');
   roomBroadcast(r)
@@ -100,23 +107,58 @@ function bindSession(s, ws) {
   if (r) { r.emptySince = null; roomBroadcast(r); if (r.started) pushState(r) }
 }
 
+// ===== 戰績：每局結束記到有登入帳號的座位（電腦、訪客不記） =====
+function recordHand(r) {
+  const res = r.game && r.game.S.res; if (!res) return;
+  r.seats.forEach((x, s) => {
+    if (!x || !x.uid) return;
+    const win = res.w === s, how = res.how;
+    const st = { games: 1, wins: win ? 1 : 0, zimo: win && (how === '自摸' || how === '八仙過海') ? 1 : 0, dealIns: res.w >= 0 && !win && res.from === s ? 1 : 0, tai: win ? res.tai + (res.dealerTai || 0) : 0, score: res.delta[s] | 0 };
+    accounts.addResult(x.uid, st).then(() => { const ss = x.tok && sessions.get(x.tok); if (ss && ss.uid === x.uid) sendAcct(ss) }).catch(e => console.error('record', e.message))
+  })
+}
+async function sendAcct(s, atok) {
+  if (!s.uid) return send(s.ws, { k: 'acct', user: null });
+  const u = await accounts.byId(s.uid); if (!u) { s.uid = null; return send(s.ws, { k: 'acct', user: null }) }
+  send(s.ws, { k: 'acct', user: pub(u), ...(atok ? { atok } : {}) })
+}
+const authTries = new Map(); // ip -> [時間...]，每分鐘最多 10 次登入／註冊
+function authLimited(ip) { const now = Date.now(), a = (authTries.get(ip) || []).filter(t => now - t < 60000); a.push(now); authTries.set(ip, a); return a.length > (+process.env.AUTH_LIMIT || 10) }
+function applyUser(s, u) {
+  s.uid = u.id; s.name = u.display.slice(0, 10); s.av = u.av;
+  const r = s.code && rooms.get(s.code); if (r) { const i = seatOf(r, s.token); if (i >= 0 && !r.started) { r.seats[i].uid = u.id; r.seats[i].name = s.name; r.seats[i].av = s.av; roomBroadcast(r) } }
+}
+
 wss.on('connection', (ws, req) => {
+  ws.ip = String(req.headers['x-forwarded-for'] || req.socket.remoteAddress || '').split(',')[0].trim();
   ws.isAlive = true; ws.on('pong', () => ws.isAlive = true);
   ws.on('message', raw => {
     let m; try { m = JSON.parse(raw) } catch (e) { return }
     if (!m || typeof m.k !== 'string') return;
     if (m.k === 'hello') {
       let s = typeof m.token === 'string' && sessions.get(m.token);
-      if (!s) { s = { token: crypto.randomBytes(16).toString('hex'), name: clean(m.name, 8) || '玩家', av: (m.av | 0) % 12, ws: null, code: null }; sessions.set(s.token, s) }
-      return bindSession(s, ws)
+      if (!s) { s = { token: crypto.randomBytes(16).toString('hex'), name: clean(m.name, 8) || '玩家', av: Math.abs(m.av | 0) % 12, ws: null, code: null, uid: null }; sessions.set(s.token, s) }
+      bindSession(s, ws);
+      // 帶著帳號憑證回來：自動登入
+      if (m.atok && !s.uid) accounts.byToken(m.atok).then(u => { if (u) applyUser(s, u); else send(ws, { k: 'acct', user: null, bad: 1 }); if (u) sendAcct(s) }).catch(e => console.error('auth', e.message));
+      else if (s.uid) sendAcct(s);
+      return
     }
     const s = ws.sess; if (!s) return;
     s.lastSeen = Date.now();
     if (m.k === 'ping') return send(ws, { k: 'pong' });
-    if (m.k === 'profile' || m.k === 'create' || m.k === 'join') { if (m.name != null) s.name = clean(m.name, 8) || s.name; if (m.av != null) s.av = Math.abs(m.av | 0) % 12 }
+    if (m.k === 'register' || m.k === 'login') {
+      if (authLimited(ws.ip)) return send(ws, { k: 'acctErr', m: '嘗試太多次，請一分鐘後再試' });
+      const p = m.k === 'register' ? accounts.register(m.name, m.pw, m.av ?? s.av) : accounts.login(m.name, m.pw);
+      p.then(({ user, token }) => { applyUser(s, user); sendAcct(s, token) }).catch(e => send(ws, { k: 'acctErr', m: /帳號|密碼|名稱/.test(e.message) ? e.message : '伺服器忙碌，請稍後再試' }));
+      return
+    }
+    if (m.k === 'logout') { accounts.logout(m.atok).catch(() => { }); s.uid = null; const r = s.code && rooms.get(s.code); if (r && !r.started) { const i = seatOf(r, s.token); if (i >= 0) r.seats[i].uid = null; roomBroadcast(r) } return send(ws, { k: 'acct', user: null }) }
+    if (m.k === 'me') return sendAcct(s);
+    if (m.k === 'profile' || m.k === 'create' || m.k === 'join') { if (m.name != null && !s.uid) s.name = clean(m.name, 8) || s.name; if (m.av != null) { s.av = Math.abs(m.av | 0) % 12; if (s.uid) accounts.setAv(s.uid, s.av).catch(() => { }) } }
     if (m.k === 'create') {
       if (s.code && rooms.has(s.code)) leaveRoom(s);
-      const r = { code: newCode(), host: s.token, started: false, chi: true, seats: [{ tok: s.token, name: s.name, av: s.av }, null, null, null], created: Date.now() };
+      const r = { code: newCode(), host: s.token, started: false, chi: true, seats: [{ tok: s.token, name: s.name, av: s.av, uid: s.uid || null }, null, null, null], created: Date.now() };
       rooms.set(r.code, r); s.code = r.code; console.log('room created', r.code); return roomBroadcast(r)
     }
     if (m.k === 'join') {
@@ -126,7 +168,7 @@ wss.on('connection', (ws, req) => {
       if (r.started) return send(ws, { k: 'err', m: '這個房間已經開始遊戲了' });
       const i = r.seats.findIndex(x => !x); if (i < 0) return send(ws, { k: 'err', m: '房間已滿（4人）' });
       if (s.code && rooms.has(s.code)) leaveRoom(s);
-      r.seats[i] = { tok: s.token, name: s.name, av: s.av }; s.code = code; return roomBroadcast(r)
+      r.seats[i] = { tok: s.token, name: s.name, av: s.av, uid: s.uid || null }; s.code = code; return roomBroadcast(r)
     }
     const r = s.code && rooms.get(s.code); if (!r) return;
     if (m.k === 'leave') { leaveRoom(s); return send(ws, { k: 'left' }) }
@@ -157,13 +199,15 @@ setInterval(() => {
 }, 15000);
 srv.on('error', e => { console.error('server error', e); process.exit(1) });
 const HOST = process.env.HOST || '0.0.0.0';
-srv.listen(PORT, HOST, () => console.log(new Date().toISOString(), `listening http://${HOST}:${PORT}`, 'speed', SPEED));
+accounts.init().catch(e => { console.error('account store init failed, falling back to file store:', e.message); accounts = new Accounts({ url: '' }); return accounts.init() })
+  .then(() => srv.listen(PORT, HOST, () => console.log(new Date().toISOString(), `listening http://${HOST}:${PORT}`, 'speed', SPEED, 'store', accounts.kind)));
 // 優雅關機：Render 重新部署／休眠前會送 SIGTERM（預設 30 秒後才 SIGKILL）
 function shutdown(sig) {
   if (shuttingDown) return; shuttingDown = true;
   console.log(new Date().toISOString(), sig, 'received, shutting down');
   wss.clients.forEach(ws => { send(ws, { k: 'restart', m: '伺服器重新啟動中，稍後會自動重新連線…' }); try { ws.close(1012, 'server restart') } catch (e) { } });
   for (const r of rooms.values()) if (r.game) r.game.dead = true;
+  try { accounts.flush() } catch (e) { }
   srv.close(() => process.exit(0));
   setTimeout(() => process.exit(0), 5000).unref();
 }

@@ -22,6 +22,14 @@ node server.js      # http://localhost:18780 （可用 PORT 環境變數改埠�
 - **無字無花**（2 台）與**平胡**（2 台）都需要沒有花牌。
 - 牌牆「剩餘」顯示的是還能摸的張數（含尚未摸出的花）。
 
+## v4 新增
+- **電腦玩家（`ai.js`）**：向聽數牌效（打完後向聽數最小、進張數最多）、防守（對手喊聽後打過的牌＝安全牌、現物、筋、字牌見張、一色讀牌）、吃碰槓評估（能前進才吃碰、役牌對子直接碰、加槓先看搶槓風險）、換牌挑最不需要的 4 張。舊版保留為 `aiLevels=1`，`node tests/duel.js 200` 可重跑新舊對戰。
+- **帳號／戰績／排行榜（`store.js`）**：暱稱＋密碼註冊（scrypt 加鹽雜湊），或訪客直接玩（不記戰績）。每局記錄局數、胡、自摸、放槍、台數、積分；排行榜 `/leaderboard`、API `/api/leaderboard`。有 `DATABASE_URL` 時存 Postgres，否則存 `data/accounts.json`。
+- **好友房**：邀請連結 `/?room=房號`（舊的 `?r=` 也可），打開就自動加入。
+- **音效／動畫**：摸牌、打牌、吃碰、槓（震動畫面）、自摸／榮胡各自的音樂、放槍音效；台數標籤逐一彈出、總台數跳動，8 台以上「大牌」特效；可靜音（右上 🔊）。全部用 Web Audio 即時合成，沒有外部音檔。
+- 環境變數：`DATABASE_URL`（選用）、`DATA_DIR`、`AUTH_LIMIT`（每 IP 每分鐘登入次數，預設 10）。
+- 測試：`npm test`（台數＋AI 單元測試）、`node tests/sim.js 20000`（大量模擬）、`node tests/duel.js 200`（新舊 AI 對戰）、`node tests/e2e-accounts.js <網址>`（帳號／房號／電腦補位／斷線代打）。
+
 ## 部署到 Render（免費方案）
 本資料夾根目錄的 `render.yaml` 是 Render Blueprint：
 1. 把這個資料夾推到 GitHub repo。
