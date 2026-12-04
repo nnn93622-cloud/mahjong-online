@@ -342,13 +342,16 @@ class Game {
       d.forEach((v, i) => S.sc[i] += v);
       res.tai = t; res.list = l; if (w === D || ps.includes(D)) { res.dealerTai = x; res.dealerLbl = S.run > 0 ? '連莊' + S.run : '莊家' }
     }
-    if (w == null || w === D) S.run++; else { S.run = 0; S.dealer = (D + 1) % 4; if (++S.hi > 3) { S.hi = 0; S.rw++ } }
-    if (S.rw > 3) { res.setEnd = true; res.final = S.sc.slice(); res.champ = S.sc.indexOf(Math.max(...S.sc)) }
+    // 換莊／圈數先算好，等大家按「下一局」後才套用，結算畫面才會顯示本局的門風與莊家
+    const nx = { run: S.run, dealer: S.dealer, hi: S.hi, rw: S.rw };
+    if (w == null || w === D) nx.run++; else { nx.run = 0; nx.dealer = (D + 1) % 4; if (++nx.hi > 3) { nx.hi = 0; nx.rw++ } }
+    if (nx.rw > 3) { res.setEnd = true; res.final = S.sc.slice(); res.champ = S.sc.indexOf(Math.max(...S.sc)) }
     S.res = res; S.phase = 'end';
     this.ev({ k: w != null ? 'win' : 'drawgame', seat: w ?? -1, how: res.how });
     this.msg(w != null ? `${S.names[w]} ${how}！` : '流局');
     await this.sleep(600);
     await Promise.all([0, 1, 2, 3].map(s => this.ask(s, { t: 'next' })));
+    Object.assign(S, nx)
   }
 
   view(seat) {
