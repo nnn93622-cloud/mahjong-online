@@ -27,7 +27,7 @@ class FileStore {
 }
 
 class PgStore {
-  constructor(url) { this.kind = 'postgres'; const { Pool } = require('pg'); this.pool = new Pool({ connectionString: url, max: 4, ssl: /sslmode=|render\.com/.test(url) ? { rejectUnauthorized: false } : undefined }) }
+  constructor(url, PoolCls) { this.kind = 'postgres'; const Pool = PoolCls || require('pg').Pool; this.pool = new Pool({ connectionString: url, max: 4, ssl: /sslmode=|render\.com/.test(url) ? { rejectUnauthorized: false } : undefined }); this.pool.on && this.pool.on('error', e => console.error('pg pool', e.message)) }
   q(sql, a) { return this.pool.query(sql, a) }
   async init() {
     await this.q(`CREATE TABLE IF NOT EXISTS mj_users (id SERIAL PRIMARY KEY, key TEXT UNIQUE NOT NULL, display TEXT NOT NULL, salt TEXT NOT NULL, hash TEXT NOT NULL, av INT NOT NULL DEFAULT 0,
@@ -48,7 +48,7 @@ class PgStore {
 }
 
 class Accounts {
-  constructor(opt = {}) { const url = opt.url ?? process.env.DATABASE_URL; this.db = url ? new PgStore(url) : new FileStore(opt.dir || process.env.DATA_DIR || path.join(__dirname, 'data')); this.kind = this.db.kind }
+  constructor(opt = {}) { const url = opt.url ?? process.env.DATABASE_URL; this.db = url ? new PgStore(url, opt.Pool) : new FileStore(opt.dir || process.env.DATA_DIR || path.join(__dirname, 'data')); this.kind = this.db.kind }
   async init() { await this.db.init(); return this }
   async register(name, pw, av = 0) {
     const display = cleanName(name), key = display.toLowerCase();

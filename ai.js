@@ -34,7 +34,7 @@ function suitTable(c, honor) {
       if (i + 2 < 9 && c[i + 2]) { c[i]--; c[i + 2]--; mergeInto(T, suitTable(c, honor), 0, 1, 0); c[i]++; c[i + 2]++ }
     }
   }
-  if (memo.size > 400000) memo.clear(); // 上限保護，避免長時間執行記憶體無限成長
+  if (memo.size > 150000) memo.clear(); // 上限保護，避免長時間執行記憶體無限成長
   memo.set(key, T); return T
 }
 function combine(A, B) {
