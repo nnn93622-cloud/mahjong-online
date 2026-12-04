@@ -1,0 +1,296 @@
+'use strict';
+// ===== 共用小工具 =====
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const ty = id => id >> 2, cat = t => t < 9 ? 0 : t < 18 ? 1 : t < 27 ? 2 : 3;
+const CATN = ['萬子', '筒子', '條子', '字牌'], WN = '東南西北';
+const tname = t => t < 27 ? '一二三四五六七八九'[t % 9] + '萬筒條'[t / 9 | 0] : '東南西北中發白'[t - 27];
+function counts(ids) { const c = Array(34).fill(0); ids.forEach(i => c[ty(i)]++); return c }
+function mel(c, i) { while (i < 34 && !c[i]) i++; if (i >= 34) return true; if (c[i] >= 3) { c[i] -= 3; const r = mel(c, i); c[i] += 3; if (r) return true } if (i < 27 && i % 9 < 7 && c[i + 1] && c[i + 2]) { c[i]--; c[i + 1]--; c[i + 2]--; const r = mel(c, i); c[i]++; c[i + 1]++; c[i + 2]++; if (r) return true } return false }
+const pairs8 = c => { let o = 0; for (const n of c) { if (n === 1) return false; if (n & 1) o++ } return o === 1 };
+function win(ids) { if (ids.length % 3 !== 2) return false; const c = counts(ids); if (ids.length === 17 && pairs8(c)) return true; for (let i = 0; i < 34; i++) if (c[i] >= 2) { c[i] -= 2; const r = mel(c, 0); c[i] += 2; if (r) return true } return false }
+const tenp = h => h.length % 3 === 1 && [...Array(34).keys()].some(i => win([...h, i * 4]));
+function okSel(hand, sel, c) { if (sel.length !== 4) return false; if (c == null) return true; const k = hand.filter(x => cat(ty(x)) === c).length; return sel.filter(x => cat(ty(x)) === c).length === Math.min(4, k) }
+const tile = (id, cls = '') => id < 0 || id == null ? `<div class="tl bk ${cls}"></div>` : `<div class="tl ${cls}" data-i="${id}" style="--f:url(assets/tiles/t${ty(id)}.svg)"></div>`;
+const avImg = i => `assets/avatars/a${(i | 0) % 12}.svg`;
+const LS = { get: k => { try { return localStorage.getItem(k) } catch (e) { return null } }, set: (k, v) => { try { localStorage.setItem(k, v) } catch (e) { } } };
+
+// ===== 音效（WebAudio 即時合成，無外部音檔） =====
+const SND = {
+  ctx: null, on: LS.get('mj2_mute') !== '1',
+  init() { if (!this.ctx) { try { this.ctx = new (window.AudioContext || window.webkitAudioContext)() } catch (e) { } } if (this.ctx && this.ctx.state === 'suspended') this.ctx.resume() },
+  tone(f, d, type = 'sine', vol = .2, dl = 0, f2) { if (!this.on || !this.ctx) return; const c = this.ctx, t = c.currentTime + dl, o = c.createOscillator(), g = c.createGain(); o.type = type; o.frequency.setValueAtTime(f, t); if (f2) o.frequency.exponentialRampToValueAtTime(f2, t + d); g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(vol, t + .008); g.gain.exponentialRampToValueAtTime(.0005, t + d); o.connect(g).connect(c.destination); o.start(t); o.stop(t + d + .02) },
+  noise(d, vol = .3, freq = 2500, dl = 0) { if (!this.on || !this.ctx) return; const c = this.ctx, t = c.currentTime + dl, n = c.sampleRate * d | 0, b = c.createBuffer(1, n, c.sampleRate), a = b.getChannelData(0); for (let i = 0; i < n; i++) a[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / n, 4); const s = c.createBufferSource(), f = c.createBiquadFilter(), g = c.createGain(); s.buffer = b; f.type = 'bandpass'; f.frequency.value = freq; f.Q.value = 1.2; g.gain.value = vol; s.connect(f).connect(g).connect(c.destination); s.start(t) },
+  tile() { this.noise(.07, .55, 2600); this.tone(1250, .05, 'triangle', .12); this.tone(420, .06, 'sine', .1) },
+  click() { this.tone(880, .05, 'triangle', .08) },
+  deal() { for (let i = 0; i < 6; i++) { this.noise(.05, .35, 2200 + i * 80, i * .07) } },
+  swap() { this.tone(520, .12, 'triangle', .1); this.tone(780, .14, 'triangle', .1, .08) },
+  turn() { this.tone(988, .12, 'sine', .12); this.tone(1319, .18, 'sine', .1, .09); try { navigator.vibrate && navigator.vibrate(25) } catch (e) { } },
+  claim(a) { const base = { chi: 523, pong: 587, kong: 440, ting: 659, hu: 523 }[a] || 523; this.noise(.12, .5, 1800); this.tone(base, .18, 'square', .07); this.tone(base * 1.5, .25, 'square', .07, .1); this.tone(base / 2, .35, 'sine', .2) },
+  win() { [523, 659, 784, 1047, 1319].forEach((f, i) => this.tone(f, .5, 'triangle', .14, i * .11)); this.tone(130, 1.6, 'sine', .3, 0, 98); this.noise(1.2, .15, 5000, .1) },
+  draw() { this.tone(330, .4, 'sine', .15); this.tone(247, .6, 'sine', .15, .3) }
+};
+
+// ===== 狀態 =====
+let ws = null, token = LS.get('mj2_token'), retry = 0, pending = null, wakeT = 0, everOpen = false;
+let me = { name: LS.get('mj2_name') || '', av: +(LS.get('mj2_av') || (Math.random() * 8 | 0)) };
+let R = null, G = null, screen = 'lobby';
+let ui = { pid: -1, sel: new Set(), up: -1, ting: false, chi: false, answered: -1, deadline: 0, prevDisc: [0, 0, 0, 0], prevHand: null, got: new Set(), winFxUntil: 0, lastPhase: '' };
+
+function send(o) { if (ws && ws.readyState === 1) ws.send(JSON.stringify(o)); else pending = o }
+function connect() {
+  // 同網域同埠（Render 上自動走 wss://），不寫死埠號
+  ws = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/ws');
+  // 免費主機休眠後第一次連線約需 1 分鐘：連線 3 秒還沒成功就顯示喚醒提示
+  clearTimeout(wakeT); wakeT = setTimeout(() => { if (!ws || ws.readyState !== 1) toast('伺服器喚醒中，約 1 分鐘…', 0) }, 3000);
+  ws.onopen = () => { retry = 0; everOpen = true; clearTimeout(wakeT); ws.send(JSON.stringify({ k: 'hello', token, name: me.name, av: me.av })); hideToast() };
+  ws.onmessage = e => { let m; try { m = JSON.parse(e.data) } catch (x) { return } onMsg(m) };
+  ws.onclose = () => { if (retry >= 2) toast('伺服器喚醒中，約 1 分鐘…', 0); else if (screen !== 'lobby') toast('連線中斷，重新連線中…', 0); setTimeout(connect, Math.min(5000, 500 * 2 ** retry++)) };
+}
+setInterval(() => { if (ws && ws.readyState === 1) ws.send('{"k":"ping"}') }, 20000);
+document.addEventListener('visibilitychange', () => { if (!document.hidden && ws && ws.readyState > 1) connect() });
+
+function onMsg(m) {
+  if (m.k === 'session') {
+    token = m.token; LS.set('mj2_token', token);
+    if (!m.code) { if (screen !== 'lobby') { show('lobby'); toast('原本的房間已結束（伺服器曾重新啟動），請重新建立或加入房間', 5000) } R = null; G = null }
+    if (pending) { const p = pending; pending = null; send(p) }
+  } else if (m.k === 'room') {
+    R = m.room; if (!R.started) { show('wait'); renderWait() } else if (!G) show('game');
+  } else if (m.k === 'st') {
+    const first = !G; G = m; if (screen !== 'game') show('game');
+    handleEvents(m.ev || [], first); render();
+  } else if (m.k === 'err') { $('#lerr').textContent = m.m; toast(m.m) }
+  else if (m.k === 'closed') { toast(m.m || '房間已關閉'); R = null; G = null; show('lobby') }
+  else if (m.k === 'left') { R = null; G = null; show('lobby') }
+  else if (m.k === 'restart') toast(m.m || '伺服器重新啟動中…', 0)
+}
+function show(s) { screen = s;['lobby', 'wait', 'game'].forEach(x => $('#' + x).classList.toggle('hide', x !== s)); if (s === 'game') layout(); if (s !== 'game') { $('#ovl').classList.add('hide'); ui = { ...ui, pid: -1, prevDisc: [0, 0, 0, 0], prevHand: null } } }
+let toastT = 0;
+function toast(t, ms = 2600) { const e = $('#toast'); e.textContent = t; e.classList.remove('hide'); clearTimeout(toastT); if (ms) toastT = setTimeout(hideToast, ms) }
+function hideToast() { $('#toast').classList.add('hide') }
+
+// ===== 大廳 =====
+function initLobby() {
+  $('#nick').value = me.name;
+  $('#avs').innerHTML = [...Array(12).keys()].map(i => `<img src="${avImg(i)}" data-av="${i}" class="${i === me.av ? 'on' : ''}" alt="">`).join('');
+  $('#avs').onclick = e => { const i = e.target.dataset.av; if (i == null) return; me.av = +i; LS.set('mj2_av', i); SND.init(); SND.click(); initLobby() };
+  const q = new URLSearchParams(location.search).get('r'); if (q && !$('#code').value) $('#code').value = q;
+}
+function getNick() { const n = $('#nick').value.trim().slice(0, 8); if (!n) { $('#lerr').textContent = '請先輸入暱稱'; $('#nick').focus(); return null } me.name = n; LS.set('mj2_name', n); return n }
+$('#bCreate').onclick = () => { SND.init(); SND.click(); if (!getNick()) return; $('#lerr').textContent = ''; send({ k: 'create', name: me.name, av: me.av }) };
+$('#bJoin').onclick = () => { SND.init(); SND.click(); if (!getNick()) return; const c = $('#code').value.trim(); if (!/^\d{4,6}$/.test(c)) { $('#lerr').textContent = '請輸入4位數房號'; return } $('#lerr').textContent = ''; send({ k: 'join', code: c, name: me.name, av: me.av }) };
+$('#code').onkeydown = e => { if (e.key === 'Enter') $('#bJoin').click() };
+
+// ===== 等待室 =====
+function shareUrl() { return location.origin + '/?r=' + R.code }
+function renderWait() {
+  if (!R) return;
+  $('#rcode').textContent = R.code;
+  $('#seats').innerHTML = R.seats.map((x, i) => x ? `<div class="seat full"><img src="${avImg(x.av)}" alt=""><b>${esc(x.name)}</b>${x.host ? '<span class="tag">房主</span>' : ''}${x.you ? '<span class="tag" style="background:#4fc3f7">你</span>' : ''}${!x.on ? '<span class="tag off">離線</span>' : ''}</div>` : `<div class="seat"><div class="ph">🤖</div><span>等待加入…</span><small style="opacity:.6">開始後由電腦補位</small></div>`).join('');
+  $('#optChi').checked = R.chi; $('#optChi').disabled = !R.host;
+  $('#bStart').classList.toggle('hide', !R.host);
+  const n = R.seats.filter(Boolean).length;
+  $('#wmsg').textContent = R.host ? `目前 ${n}/4 位玩家，按開始後空位由電腦補上` : `等待房主開始…（目前 ${n}/4 位玩家）`;
+}
+$('#optChi').onchange = () => send({ k: 'opt', chi: $('#optChi').checked });
+$('#bStart').onclick = () => { SND.init(); SND.click(); send({ k: 'start' }) };
+$('#bLeave').onclick = () => { send({ k: 'leave' }) };
+$('#bCopy').onclick = () => { copy(R.code); toast('已複製房號 ' + R.code) };
+$('#bShare').onclick = async () => { const u = shareUrl(); try { if (navigator.share) { await navigator.share({ title: '來打麻將！', text: `房號 ${R.code}，點連結加入：`, url: u }); return } } catch (e) { } copy(u); toast('已複製邀請連結') };
+function copy(t) { try { navigator.clipboard.writeText(t) } catch (e) { const a = document.createElement('textarea'); a.value = t; document.body.appendChild(a); a.select(); document.execCommand('copy'); a.remove() } }
+
+// ===== 版面計算（手機直／橫向、桌機） =====
+function layout() {
+  const W = innerWidth, H = innerHeight, port = H > W * 1.05, root = document.documentElement, gm = $('#game');
+  let hw = Math.min(58, (W - 28) / 18.4), S, ow, compact = false;
+  const mw = Math.min(30, Math.max(18, hw * .62));
+  if (port) {
+    hw = Math.min(46, (W - 30) / 9.7);
+    const handH = hw * 1.36 * 2 + hw * .9 + 22, infoH = mw * 1.36 + 14, oppH = 100;
+    S = Math.min(W - 18, H - 36 - oppH - handH - infoH - 22);
+    ow = Math.min(15, Math.max(9, (W / 3 - 14) / 9));
+  } else {
+    compact = H < 600;
+    hw = Math.min(hw, H / (compact ? 12.5 : 11));
+    const handH = hw * 1.36 * 1.55 + 18, infoH = compact ? 0 : mw * 1.36 + 12, topH = compact ? 0 : 84;
+    S = Math.min(H - (compact ? 30 : 36) - topH - handH - infoH - 22, W - 300);
+    const col = (W - S) / 2 - 16; ow = Math.min(20, Math.max(9, col / 17));
+  }
+  S = Math.max(200, Math.floor(S));
+  gm.classList.toggle('port', port); gm.classList.toggle('land', !port); gm.classList.toggle('compact', compact);
+  root.style.setProperty('--S', S + 'px'); root.style.setProperty('--hw', hw.toFixed(1) + 'px'); root.style.setProperty('--mw', mw.toFixed(1) + 'px');
+  root.style.setProperty('--pw', (S * .62 / 9 - 1.4).toFixed(1) + 'px'); root.style.setProperty('--ow', ow.toFixed(1) + 'px');
+}
+addEventListener('resize', () => { if (screen === 'game') { layout(); render() } });
+
+// ===== 牌局渲染 =====
+const rel = s => (s - G.you + 4) % 4, seatAt = r => (G.you + r) % 4;
+function oppHTML(s) {
+  const g = G.g, p = g.seats[s], port = $('#game').classList.contains('port') || $('#game').classList.contains('compact');
+  const badges = (g.lk[s] ? '<i class="bdg tg">聽</i>' : '') + (g.phase.startsWith('x') && g.sel[s] ? '<i class="bdg ok">已選</i>' : '') + (G.ai[s] ? '<i class="bdg ai">電腦</i>' : '');
+  const backs = p.hand ? p.hand.map(id => tile(id)).join('') : port ? `${tile(-1)}<span class="cntb">×${p.n}</span>` : [...Array(p.n)].map(() => tile(-1)).join('');
+  return `<div class="oh">${avHTML(s)}<div class="ni"><b>${esc(G.names[s])}${badges}</b><span class="pt">${g.sc[s] > 0 ? '+' : ''}${g.sc[s]}</span></div></div>
+   <div class="obk">${backs}</div><div class="mlds">${p.melds.map(m => `<span class="mld">${m.ids.map(id => tile(id)).join('')}</span>`).join('')}</div>`;
+}
+function avHTML(s) { const g = G.g; return `<div class="av ${g.cur === s ? 'turn' : ''}"><img src="${avImg(G.avs[s])}" alt=""><span class="wn">${WN[(s - g.dealer + 4) % 4]}</span>${g.dealer === s ? `<span class="dl">莊${g.run ? g.run : ''}</span>` : ''}${G.ai[s] && R && R.seats[s] && !R.seats[s].ai ? '<span class="offl">離線</span>' : ''}</div>` }
+
+function render() {
+  if (!G) return; const g = G.g, you = G.you, p = G.prompt;
+  if (p && p.pid !== ui.pid) { ui.pid = p.pid; ui.sel = new Set(); ui.up = -1; ui.ting = false; ui.chi = false; ui.deadline = Date.now() + p.left; if (p.req.t !== 'next') SND.turn() }
+  if (!p) ui.pid = -1;
+  const myP = p && ui.answered !== p.pid ? p : null;
+  $('#hRound').textContent = `${WN[g.rw]}風${WN[g.hi]}局`;
+  $('#hInfo').textContent = `莊：${G.names[g.dealer]}${g.run ? ' 連' + g.run : ''}`;
+  $('#hCode').textContent = R ? '房號 ' + R.code : '';
+  for (let r = 1; r < 4; r++) $('#o' + r).innerHTML = oppHTML(seatAt(r));
+  for (let r = 0; r < 4; r++) {
+    const s = seatAt(r), d = g.seats[s].disc, prev = ui.prevDisc[s];
+    $('#p' + r).innerHTML = d.map((id, i) => tile(id, (i >= prev && i === d.length - 1 && d.length > prev ? 'fly ' : '') + (g.lastD === s && i === d.length - 1 ? 'last' : ''))).join('');
+    ui.prevDisc[s] = d.length;
+  }
+  const cur = g.cur >= 0 ? rel(g.cur) : -1;
+  $("#cmp").innerHTML = `<div class="wl">${g.wall}</div><div>剩餘</div><div class="tm" id="tmr"></div>` +
+    [0, 1, 2, 3].map(r => `<span class="wd w${r} ${cur === r ? 'on' : ''}">${WN[(seatAt(r) - g.dealer + 4) % 4]}</span>`).join('') + (cur >= 0 ? `<span class="bar b${cur}"></span>` : '');
+  // 我的資訊
+  const mp = g.seats[you];
+  $('#myinfo').innerHTML = `<div class="oh">${avHTML(you)}<div class="ni"><b>${esc(G.names[you])}（你）${g.lk[you] ? '<i class="bdg tg">聽</i>' : ''}</b><span class="pt">${g.sc[you] > 0 ? '+' : ''}${g.sc[you]}</span></div></div><div class="mlds">${mp.melds.map(m => `<span class="mld">${m.ids.map(id => tile(id)).join('')}</span>`).join('')}</div>`;
+  // 手牌
+  const hand = mp.hand || [];
+  if (ui.prevHand && g.phase.startsWith('x')) { /* 換牌後標示新牌 */ }
+  const req = myP && myP.req, mode = req ? req.t : null;
+  const dw = g.dw >= 0 && hand.includes(g.dw) ? g.dw : -1;
+  const ordered = dw >= 0 ? [...hand.filter(x => x !== dw), dw] : hand;
+  const tingOK = id => tenp(hand.filter(y => y !== id));
+  $('#hand').innerHTML = ordered.map(id => {
+    let c = [];
+    if (id === dw) c.push('drw');
+    if (ui.got.has(id)) c.push('got');
+    if (mode === 'pick') { if (ui.sel.has(id)) c.push('sel'); if (req.c != null && cat(ty(id)) === req.c) c.push('need') }
+    if (mode === 'discard') { if (ui.up === id) c.push('up'); if (ui.ting && !tingOK(id)) c.push('dim') }
+    return tile(id, c.join(' '))
+  }).join('');
+  // 動作按鈕 + 提示
+  let acts = '', ban = g.msg || '';
+  if (req) {
+    if (mode === 'pick') {
+      const ok = okSel(hand, [...ui.sel], req.c);
+      ban = req.title + (req.c != null ? `\n須優先交出「${CATN[req.c]}」（持有 ${hand.filter(x => cat(ty(x)) === req.c).length} 張，黃線標示）` : '') + `\n已選 ${ui.sel.size}/4`;
+      acts = `<button class="btn gold pbtn" data-a="pick" ${ok ? '' : 'disabled'}>確認交出 ${ui.sel.size}/4</button>`;
+    } else if (mode === 'target') {
+      ban = '【第二階段】你是莊家：選擇交換對象';
+      acts = `<div class="tgts">${req.opts.map(s => `<button class="btn gold" data-a="target" data-v="${s}"><img src="${avImg(G.avs[s])}" alt="">${esc(G.names[s])}</button>`).join('')}</div>`;
+    } else if (mode === 'cat') {
+      ban = `指定 ${esc(G.names[req.tgt])} 交出的牌類：`;
+      acts = `<div class="tgts">${CATN.map((n, i) => `<button class="btn gold" data-a="cat" data-v="${i}">${n}</button>`).join('')}</div>`;
+    } else if (mode === 'tsumo') {
+      ban = req.kb ? '槓上開花！可以自摸' : '可以自摸胡牌！';
+      acts = `<button class="ab hu" data-a="tsumo" data-v="1">胡<small>自摸</small></button><button class="ab guo" data-a="tsumo" data-v="0">過</button>`;
+    } else if (mode === 'kong') {
+      ban = '可以槓牌！';
+      acts = req.opts.map((o, i) => `<button class="ab gang" data-a="kong" data-v="${i}">槓<small>${esc(tname(o.t))}</small></button>`).join('') + `<button class="ab guo" data-a="kong" data-v="-1">過</button>`;
+    } else if (mode === 'discard') {
+      ban = ui.ting ? '聽牌模式：選一張打出後會聽牌的牌（暗色的牌不可打）' : '輪到你出牌：點一張牌升起，再點一次打出';
+      if (req.canTing) acts = `<button class="ab ting ${ui.ting ? 'on' : ''}" data-a="ting">聽</button>`;
+    } else if (mode === 'claim') {
+      ban = `${esc(G.names[req.from])} 打出【${tname(ty(req.id))}】`;
+      if (ui.chi && req.chi) acts = req.chi.map((c, i) => `<button class="chiopt" data-a="chi" data-v="${i}">${[req.id, ...c].sort((a, b) => ty(a) - ty(b)).map(id => tile(id)).join('')}</button>`).join('') + `<button class="ab guo" data-a="chiback">返回</button>`;
+      else acts = (req.hu ? `<button class="ab hu" data-a="claim" data-v="hu">胡</button>` : '') + (req.kong ? `<button class="ab gang" data-a="claim" data-v="kong">槓</button>` : '') + (req.pong ? `<button class="ab peng" data-a="claim" data-v="pong">碰</button>` : '') + (req.chi ? `<button class="ab chi" data-a="chi0">吃</button>` : '') + `<button class="ab guo" data-a="claim" data-v="pass">過</button>`;
+    }
+  } else if (p && ui.answered === p.pid) ban = '等待其他玩家…';
+  else if (g.phase.startsWith('x')) { const w = [0, 1, 2, 3].filter(s => !g.sel[s]).length; if (g.msg) ban = g.msg }
+  $('#acts').innerHTML = acts; $('#banner').textContent = ban.replace(/&amp;/g, '&');
+  renderSettle();
+  tick();
+}
+function tick() { const e = $('#tmr'); if (!e) return; const p = G && G.prompt; if (p && ui.answered !== p.pid && p.req.t !== 'next') { const s = Math.max(0, Math.ceil((ui.deadline - Date.now()) / 1000)); e.textContent = s <= 15 ? '⏱ ' + s : '' } else e.textContent = '' }
+setInterval(tick, 300);
+
+function answer(v) { const p = G.prompt; if (!p) return; ui.answered = p.pid; send({ k: 'ans', pid: p.pid, v }); SND.click(); render() }
+$('#hand').addEventListener('click', e => {
+  const t = e.target.closest('[data-i]'); if (!t || !G) return; const id = +t.dataset.i, p = G.prompt; if (!p || ui.answered === p.pid) return;
+  SND.init();
+  if (p.req.t === 'pick') { if (ui.sel.has(id)) ui.sel.delete(id); else if (ui.sel.size < 4) ui.sel.add(id); SND.click(); render() }
+  else if (p.req.t === 'discard') {
+    const hand = G.g.seats[G.you].hand; if (ui.ting && !tenp(hand.filter(y => y !== id))) { toast('打這張不會聽牌'); return }
+    if (ui.up === id) answer({ id, ting: ui.ting }); else { ui.up = id; SND.click(); render() }
+  }
+});
+$('#hand').addEventListener('dblclick', e => { const t = e.target.closest('[data-i]'); const p = G && G.prompt; if (t && p && p.req.t === 'discard' && ui.answered !== p.pid) { const id = +t.dataset.i; if (!ui.ting || tenp(G.g.seats[G.you].hand.filter(y => y !== id))) answer({ id, ting: ui.ting }) } });
+document.addEventListener('click', e => {
+  const b = e.target.closest('[data-a]'); if (!b || !G) return; SND.init(); const a = b.dataset.a, v = b.dataset.v;
+  if (a === 'pick') answer([...ui.sel]);
+  else if (a === 'target' || a === 'cat') answer(+v);
+  else if (a === 'tsumo') answer(v === '1');
+  else if (a === 'kong') answer(+v);
+  else if (a === 'ting') { ui.ting = !ui.ting; ui.up = -1; SND.click(); render() }
+  else if (a === 'claim') answer({ a: v });
+  else if (a === 'chi0') { const c = G.prompt.req.chi; if (c.length === 1) answer({ a: 'chi', i: 0 }); else { ui.chi = true; render() } }
+  else if (a === 'chi') answer({ a: 'chi', i: +v });
+  else if (a === 'chiback') { ui.chi = false; render() }
+  else if (a === 'next') answer(true);
+});
+
+// ===== 事件動畫 =====
+const POS = [[50, 80], [82, 50], [50, 20], [18, 50]];
+function callout(s, txt, cls) {
+  const r = rel(s), d = document.createElement('div'); d.className = 'co c-' + cls; d.textContent = txt; d.style.left = POS[r][0] + '%'; d.style.top = POS[r][1] + '%';
+  $('#callouts').appendChild(d); setTimeout(() => d.remove(), 1200)
+}
+function handleEvents(evs, first) {
+  const hand = (G.g.seats[G.you].hand || []);
+  for (const e of evs) {
+    if (first) continue;
+    if (e.k === 'deal') { SND.deal(); ui.prevDisc = [0, 0, 0, 0]; ui.got = new Set(); ui.prevHand = hand.slice(); $('#ovl').classList.add('hide') }
+    else if (e.k === 'discard') { SND.tile(); if (e.ting) setTimeout(() => { callout(e.seat, '聽', 'ting'); SND.claim('ting') }, 250) }
+    else if (e.k === 'claim') { const m = { chi: ['吃', 'chi'], pong: ['碰', 'peng'], kong: ['槓', 'gang'], hu: ['胡', 'hu'] }[e.a]; if (m) { callout(e.seat, m[0], m[1]); SND.claim(e.a) } }
+    else if (e.k === 'swap') { SND.swap(); const prev = new Set(ui.prevHand || []); ui.got = new Set(hand.filter(x => !prev.has(x))); setTimeout(() => { ui.got = new Set(); }, 1700) }
+    else if (e.k === 'win') { winFx(e.seat, e.how); }
+    else if (e.k === 'drawgame') { SND.draw() }
+  }
+  ui.prevHand = hand.slice();
+}
+function winFx(s, how) {
+  SND.win(); ui.winFxUntil = Date.now() + 2000;
+  const f = document.createElement('div'); f.className = 'winfx'; f.innerHTML = `<div class="rays"></div><div class="big">${how === '自摸' ? '自摸' : '胡'}<small>${esc(G.names[s])}</small></div>`;
+  document.body.appendChild(f); setTimeout(() => f.remove(), 2000);
+  confetti(); setTimeout(render, 2050)
+}
+function confetti() {
+  const c = document.createElement('canvas'); c.width = innerWidth; c.height = innerHeight; $('#fx').appendChild(c); const x = c.getContext('2d');
+  const cols = ['#ffd54f', '#ff5252', '#69f0ae', '#40c4ff', '#fff', '#ffab40'];
+  const P = [...Array(160)].map(() => ({ x: c.width / 2, y: c.height * .45, vx: (Math.random() - .5) * 18, vy: -Math.random() * 16 - 4, r: Math.random() * 6 + 3, c: cols[Math.random() * cols.length | 0], a: Math.random() * 6, va: (Math.random() - .5) * .4 }));
+  const t0 = performance.now();
+  (function fr(t) { x.clearRect(0, 0, c.width, c.height); P.forEach(p => { p.x += p.vx; p.y += p.vy; p.vy += .45; p.vx *= .99; p.a += p.va; x.save(); x.translate(p.x, p.y); x.rotate(p.a); x.fillStyle = p.c; x.fillRect(-p.r, -p.r / 2, p.r * 2, p.r); x.restore() }); if (t - t0 < 2600) requestAnimationFrame(fr); else c.remove() })(t0)
+}
+function renderSettle() {
+  const g = G.g, o = $('#ovl');
+  if (g.phase !== 'end' || !g.res) { o.classList.add('hide'); return }
+  if (Date.now() < ui.winFxUntil) return;
+  const r = g.res, p = G.prompt, canNext = p && p.req.t === 'next' && ui.answered !== p.pid;
+  let h = `<div class="settle">`;
+  if (r.w >= 0) {
+    const ws = g.seats[r.w];
+    h += `<h2>${esc(G.names[r.w])}　${r.how}！</h2>`;
+    h += `<div class="whand">${(ws.hand || []).map(id => tile(id, id === r.winTile ? 'wt' : '')).join('')}${ws.melds.map(m => `<span class="mld">${m.ids.map(id => tile(id)).join('')}</span>`).join('')}</div>`;
+    h += `<div class="chips">${r.list.map(([n, x]) => `<span class="chip">${esc(x)} ${n}台</span>`).join('')}${r.dealerTai ? `<span class="chip">${esc(r.dealerLbl)} ${r.dealerTai}台</span>` : ''}<span class="chip tot">共 ${r.tai + (r.dealerTai || 0)} 台${r.how === '榮胡' ? `・放槍：${esc(G.names[r.from])}` : ''}</span></div>`;
+  } else h += `<h2>流局</h2><div style="text-align:center;opacity:.85">牌摸完了，莊家連莊</div>`;
+  h += `<div class="scores">${[0, 1, 2, 3].map(s => `<div class="sc1 ${s === r.w ? 'w' : ''}"><img src="${avImg(G.avs[s])}" alt=""><b>${esc(G.names[s])}</b><span class="d ${r.delta[s] > 0 ? 'p' : r.delta[s] < 0 ? 'n' : ''}">${r.delta[s] > 0 ? '+' : ''}${r.delta[s]}</span><span>總分 ${g.sc[s]}</span></div>`).join('')}</div>`;
+  h += `<details><summary style="font-size:13px">查看各家手牌</summary><div class="ohands">${[0, 1, 2, 3].filter(s => s !== r.w).map(s => `<div><b style="width:70px">${esc(G.names[s])}</b>${(g.seats[s].hand || []).map(id => tile(id)).join('')}</div>`).join('')}</div></details>`;
+  if (r.setEnd) h += `<div style="text-align:center;font-size:18px;color:var(--gold)">🏁 一將結束！冠軍：${esc(G.names[r.champ])}</div>`;
+  h += canNext ? `<button class="btn gold big" data-a="next">下一局 <span id="ncd"></span></button>` : `<div style="text-align:center;opacity:.8">等待其他玩家…</div>`;
+  h += `</div>`;
+  o.innerHTML = h; o.classList.remove('hide');
+}
+setInterval(() => { const e = $('#ncd'); if (e && G && G.prompt) e.textContent = '(' + Math.max(0, Math.ceil((ui.deadline - Date.now()) / 1000)) + ')' }, 500);
+
+// ===== 選單 =====
+$('#bMute').onclick = () => { SND.on = !SND.on; LS.set('mj2_mute', SND.on ? '0' : '1'); $('#bMute').textContent = SND.on ? '🔊' : '🔇'; SND.init(); SND.click() };
+$('#bMute').textContent = SND.on ? '🔊' : '🔇';
+$('#bMenu').onclick = () => $('#menu').classList.remove('hide');
+$('#mResume').onclick = () => $('#menu').classList.add('hide');
+$('#mRules').onclick = () => { $('#menu').classList.add('hide'); alert($('.rules p').textContent) };
+$('#mLeave').onclick = () => { if (confirm('確定離開牌局？你的位置會由電腦接手。')) { $('#menu').classList.add('hide'); send({ k: 'leave' }) } };
+document.addEventListener('pointerdown', () => SND.init(), { once: true });
+
+initLobby(); connect();

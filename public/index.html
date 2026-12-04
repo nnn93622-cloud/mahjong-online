@@ -1,0 +1,65 @@
+<!DOCTYPE html>
+<html lang="zh-Hant"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<meta name="theme-color" content="#0c3b2a"><meta name="apple-mobile-web-app-capable" content="yes">
+<title>美式換牌台灣麻將・好友連線版</title>
+<link rel="icon" href="assets/tiles/t31.svg">
+<link rel="stylesheet" href="style.css">
+</head><body>
+<div id="lobby" class="scr">
+  <div class="logo"><div class="lt l1"></div><div class="lt l2"></div><div class="lt l3"></div></div>
+  <h1>美式換牌台灣麻將</h1>
+  <div class="sub">好友連線版・台灣16張・三階段換牌</div>
+  <div class="card">
+    <label>暱稱</label>
+    <input id="nick" maxlength="8" placeholder="輸入暱稱" autocomplete="off">
+    <label>選擇頭像</label>
+    <div id="avs" class="avs"></div>
+    <button class="btn gold big" id="bCreate">建立房間</button>
+    <div class="or"><span>或輸入房號加入</span></div>
+    <div class="joinrow"><input id="code" inputmode="numeric" maxlength="6" placeholder="4位數房號" autocomplete="off"><button class="btn green" id="bJoin">加入</button></div>
+    <div id="lerr" class="err"></div>
+  </div>
+  <details class="rules"><summary>規則簡介</summary>
+    <p>台灣16張麻將（無花牌，共136張）。開局三階段換牌：①每人交4張給下家；②莊家指定一位玩家與一個牌類（萬/筒/條/字），對方須優先交出該類牌；③另外兩家沿用同牌類互換。之後依序摸打，可吃（僅上家打出的牌，房主可關閉）、碰、槓（明槓、暗槓、加槓）、自摸、榮胡（五組面子＋一對將，或八小對）。按「聽」喊聽後手牌鎖定；首打或前8張內聽牌算天聽／地聽。台數依原版台數表計算。空位由電腦補上，斷線時電腦會暫時代打，回來即可接手。</p>
+  </details>
+  <a class="credits" href="CREDITS.md" target="_blank">素材授權 Credits</a>
+</div>
+
+<div id="wait" class="scr hide">
+  <div class="card wide">
+    <div class="rc-l">房號</div>
+    <div id="rcode" class="rcode">----</div>
+    <div class="row c"><button class="btn green" id="bShare">分享邀請連結</button><button class="btn" id="bCopy">複製房號</button></div>
+    <div id="seats" class="seats"></div>
+    <label class="opt"><input type="checkbox" id="optChi" checked> 允許吃牌（只能吃上家）</label>
+    <button class="btn gold big" id="bStart">開始遊戲（空位由電腦補上）</button>
+    <div id="wmsg" class="wmsg"></div>
+    <button class="btn ghost" id="bLeave">離開房間</button>
+  </div>
+</div>
+
+<div id="game" class="hide">
+  <div id="hud">
+    <span id="hRound"></span><span id="hInfo"></span><span class="sp"></span>
+    <span id="hCode"></span>
+    <button class="ib" id="bMute" title="音效">🔊</button><button class="ib" id="bMenu" title="選單">☰</button>
+  </div>
+  <div id="board">
+    <div class="opp" id="o1"></div><div class="opp" id="o2"></div><div class="opp" id="o3"></div>
+    <div id="sq"><div class="pond" id="p0"></div><div class="pond" id="p1"></div><div class="pond" id="p2"></div><div class="pond" id="p3"></div>
+      <div id="cmp"></div><div id="callouts"></div></div>
+  </div>
+  <div id="mine">
+    <div id="banner"></div>
+    <div id="acts"></div>
+    <div id="myinfo"></div>
+    <div id="hand"></div>
+  </div>
+  <div id="fx"></div>
+  <div id="ovl" class="hide"></div>
+  <div id="menu" class="hide"><div class="card"><h3>選單</h3><button class="btn" id="mResume">繼續遊戲</button><button class="btn" id="mRules">規則簡介</button><button class="btn red" id="mLeave">離開牌局（由電腦接手）</button></div></div>
+</div>
+<div id="toast" class="hide"></div>
+<script src="app.js"></script>
+</body></html>

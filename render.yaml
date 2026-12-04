@@ -1,0 +1,15 @@
+# Render Blueprint — 美式換牌台灣麻將・好友連線版
+# 規格：https://render.com/docs/blueprint-spec
+services:
+  - type: web
+    name: mahjong-online
+    runtime: node
+    plan: free
+    region: singapore
+    buildCommand: npm ci --omit=dev
+    startCommand: node server.js
+    healthCheckPath: /healthz
+    autoDeployTrigger: commit
+    envVars:
+      - key: NODE_VERSION
+        value: 24.22.1

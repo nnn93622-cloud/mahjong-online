@@ -1,0 +1,172 @@
+'use strict';
+// 美式換牌台灣麻將 Online v2 — 單一 Node 伺服器：靜態檔 + WebSocket，伺服器權威
+const http = require('http'), fs = require('fs'), path = require('path'), zlib = require('zlib'), crypto = require('crypto');
+const { WebSocketServer } = require('ws');
+const { Game, Aborted } = require('./engine');
+const PORT = +process.env.PORT || 18780, SPEED = process.env.SPEED != null ? +process.env.SPEED : 1;
+const PUB = path.join(__dirname, 'public');
+const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.json': 'application/json', '.ico': 'image/x-icon', '.webmanifest': 'application/manifest+json', '.md': 'text/plain; charset=utf-8' };
+const cache = new Map();
+let shuttingDown = false;
+function serve(req, res) {
+  let u = decodeURIComponent((req.url || '/').split('?')[0]);
+  if (u === '/healthz') { res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }); return res.end(JSON.stringify({ ok: !shuttingDown, rooms: rooms.size, clients: wss.clients.size, uptime: Math.round(process.uptime()) })) }
+  if (u === '/' ) u = '/index.html';
+  if (u === '/CREDITS.md') { const b = fs.readFileSync(path.join(__dirname, 'CREDITS.md')); res.writeHead(200, { 'Content-Type': TYPES['.md'] }); return res.end(b) }
+  const f = path.normalize(path.join(PUB, u));
+  if (!f.startsWith(PUB) || !fs.existsSync(f) || !fs.statSync(f).isFile()) { res.writeHead(404); return res.end('not found') }
+  let c = cache.get(f); const mt = fs.statSync(f).mtimeMs;
+  if (!c || c.mt !== mt) { const raw = fs.readFileSync(f); c = { mt, raw, gz: zlib.gzipSync(raw) }; cache.set(f, c) }
+  const ext = path.extname(f), gz = /gzip/.test(req.headers['accept-encoding'] || '') && ext !== '.png';
+  res.writeHead(200, { 'Content-Type': TYPES[ext] || 'application/octet-stream', 'Cache-Control': u.startsWith('/assets/') ? 'public, max-age=86400' : 'no-cache', ...(gz ? { 'Content-Encoding': 'gzip' } : {}) });
+  res.end(gz ? c.gz : c.raw)
+}
+const srv = http.createServer(serve);
+const wss = new WebSocketServer({ server: srv, path: '/ws', maxPayload: 8192 });
+
+const sessions = new Map(); // token -> {token,name,av,ws,code}
+const rooms = new Map();    // code -> room
+const AIN = ['電腦・穩健', '電腦・進攻', '電腦・策略', '電腦・小黑'];
+const send = (ws, o) => { if (ws && ws.readyState === 1) ws.send(JSON.stringify(o)) };
+const clean = (s, n) => String(s || '').replace(/[\u0000-\u001f<>&"'`]/g, '').trim().slice(0, n);
+const TO = { pick: 45000, target: 20000, cat: 20000, discard: 30000, claim: 12000, kong: 15000, tsumo: 15000, next: 25000 };
+const AID = { pick: 400, target: 600, cat: 400, discard: 650, claim: 0, kong: 300, tsumo: 300, next: 0 };
+
+function newCode() { for (; ;) { const c = String(1000 + crypto.randomInt(9000)); if (!rooms.has(c)) return c } }
+function roomInfo(r, tok) {
+  return { code: r.code, started: r.started, chi: r.chi, host: r.host === tok,
+    seats: r.seats.map((x, i) => x ? { name: x.name, av: x.av, ai: !x.tok, on: x.tok ? isOn(x.tok) : true, you: x.tok === tok, host: x.tok === r.host, seat: i } : null) }
+}
+function isOn(tok) { const s = sessions.get(tok); return !!(s && s.ws && s.ws.readyState === 1) }
+function roomBroadcast(r) { r.seats.forEach(x => { if (x && x.tok) { const s = sessions.get(x.tok); s && send(s.ws, { k: 'room', room: roomInfo(r, x.tok) }) } }) }
+function seatOf(r, tok) { return r.seats.findIndex(x => x && x.tok === tok) }
+
+function pushState(r) {
+  if (r.flushQ) return; r.flushQ = true;
+  setImmediate(() => {
+    r.flushQ = false; if (!r.game) return; const ev = r.evq; r.evq = [];
+    const names = r.seats.map(x => x.name);
+    r.seats.forEach((x, i) => {
+      if (!x.tok) return; const s = sessions.get(x.tok); if (!s || !s.ws) return;
+      const p = r.prompts.get(i);
+      send(s.ws, { k: 'st', you: i, g: r.game.view(i), names, avs: r.seats.map(y => y.av), ai: r.seats.map(y => !y.tok || !isOn(y.tok)), ev, prompt: p ? { pid: p.pid, req: p.req, left: Math.max(0, p.deadline - Date.now()) } : null })
+    })
+  })
+}
+
+function startGame(r) {
+  r.started = true;
+  let k = 0; for (let i = 0; i < 4; i++) if (!r.seats[i]) r.seats[i] = { tok: null, name: AIN[k++], av: 8 + i };
+  r.prompts = new Map(); r.evq = []; r.pid = 0;
+  const io = {
+    isHuman: s => !!(r.seats[s].tok && isOn(r.seats[s].tok)),
+    update: () => pushState(r),
+    event: e => { r.evq.push(e); pushState(r) },
+    decide: (s, req) => new Promise(resolve => {
+      const x = r.seats[s];
+      if (!io.isHuman(s)) { const d = (AID[req.t] || 0) * SPEED; const f = () => resolve(r.game.dead ? null : r.game.ai(s, req)); return d ? setTimeout(f, d) : setImmediate(f) }
+      const pid = ++r.pid, to = (TO[req.t] || 20000);
+      const p = { pid, req, deadline: Date.now() + to, resolve: null };
+      p.done = v => { if (p.fin) return; p.fin = true; clearTimeout(p.timer); if (r.prompts.get(s) === p) r.prompts.delete(s); resolve(v); pushState(r) };
+      p.ai = () => p.done(r.game.dead ? null : r.game.ai(s, req));
+      p.timer = setTimeout(p.ai, to);
+      r.prompts.set(s, p); pushState(r)
+    })
+  };
+  r.game = new Game({ names: r.seats.map(x => x.name), io, speed: SPEED, chi: r.chi });
+  roomBroadcast(r); pushState(r);
+  r.game.run().catch(e => { console.error('game crash', r.code, e); r.seats.forEach(x => { const s = x.tok && sessions.get(x.tok); s && send(s.ws, { k: 'err', m: '遊戲發生錯誤：' + e.message }) }) })
+}
+
+function destroyRoom(r, why) {
+  if (r.game) { r.game.dead = true; for (const p of r.prompts.values()) p.done(null) }
+  r.seats.forEach(x => { if (x && x.tok) { const s = sessions.get(x.tok); if (s && s.code === r.code) { s.code = null; send(s.ws, { k: 'closed', m: why }) } } });
+  rooms.delete(r.code); console.log('room closed', r.code, why)
+}
+function leaveRoom(s) {
+  const r = rooms.get(s.code); s.code = null; if (!r) return;
+  const i = seatOf(r, s.token); if (i < 0) return;
+  if (!r.started) r.seats[i] = null;
+  else { r.seats[i].tok = null; r.seats[i].name += '(電腦代打)'; const p = r.prompts.get(i); p && p.ai(); pushState(r) }
+  if (r.host === s.token) { const nx = r.seats.find(x => x && x.tok); r.host = nx ? nx.tok : null }
+  if (!r.seats.some(x => x && x.tok)) return destroyRoom(r, '房間已無玩家');
+  roomBroadcast(r)
+}
+function bindSession(s, ws) {
+  if (s.ws && s.ws !== ws) { try { s.ws.close(4000, 'replaced') } catch (e) { } }
+  s.ws = ws; ws.sess = s; s.lastSeen = Date.now();
+  send(ws, { k: 'session', token: s.token, name: s.name, av: s.av, code: s.code || null });
+  const r = s.code && rooms.get(s.code);
+  if (r) { r.emptySince = null; roomBroadcast(r); if (r.started) pushState(r) }
+}
+
+wss.on('connection', (ws, req) => {
+  ws.isAlive = true; ws.on('pong', () => ws.isAlive = true);
+  ws.on('message', raw => {
+    let m; try { m = JSON.parse(raw) } catch (e) { return }
+    if (!m || typeof m.k !== 'string') return;
+    if (m.k === 'hello') {
+      let s = typeof m.token === 'string' && sessions.get(m.token);
+      if (!s) { s = { token: crypto.randomBytes(16).toString('hex'), name: clean(m.name, 8) || '玩家', av: (m.av | 0) % 12, ws: null, code: null }; sessions.set(s.token, s) }
+      return bindSession(s, ws)
+    }
+    const s = ws.sess; if (!s) return;
+    s.lastSeen = Date.now();
+    if (m.k === 'ping') return send(ws, { k: 'pong' });
+    if (m.k === 'profile' || m.k === 'create' || m.k === 'join') { if (m.name != null) s.name = clean(m.name, 8) || s.name; if (m.av != null) s.av = Math.abs(m.av | 0) % 12 }
+    if (m.k === 'create') {
+      if (s.code && rooms.has(s.code)) leaveRoom(s);
+      const r = { code: newCode(), host: s.token, started: false, chi: true, seats: [{ tok: s.token, name: s.name, av: s.av }, null, null, null], created: Date.now() };
+      rooms.set(r.code, r); s.code = r.code; console.log('room created', r.code); return roomBroadcast(r)
+    }
+    if (m.k === 'join') {
+      const code = clean(m.code, 6).toUpperCase(), r = rooms.get(code);
+      if (!r) return send(ws, { k: 'err', m: '找不到房間 ' + code });
+      if (s.code === code && seatOf(r, s.token) >= 0) return roomBroadcast(r);
+      if (r.started) return send(ws, { k: 'err', m: '這個房間已經開始遊戲了' });
+      const i = r.seats.findIndex(x => !x); if (i < 0) return send(ws, { k: 'err', m: '房間已滿（4人）' });
+      if (s.code && rooms.has(s.code)) leaveRoom(s);
+      r.seats[i] = { tok: s.token, name: s.name, av: s.av }; s.code = code; return roomBroadcast(r)
+    }
+    const r = s.code && rooms.get(s.code); if (!r) return;
+    if (m.k === 'leave') { leaveRoom(s); return send(ws, { k: 'left' }) }
+    if (m.k === 'opt' && r.host === s.token && !r.started) { r.chi = !!m.chi; return roomBroadcast(r) }
+    if (m.k === 'start' && r.host === s.token && !r.started) return startGame(r);
+    if (m.k === 'ans' && r.started) { const i = seatOf(r, s.token), p = r.prompts.get(i); if (p && p.pid === m.pid) p.done(m.v); return }
+  });
+  ws.on('close', () => {
+    const s = ws.sess; if (!s || s.ws !== ws) return; s.ws = null; s.lastSeen = Date.now();
+    const r = s.code && rooms.get(s.code); if (!r) return;
+    if (r.started) { const i = seatOf(r, s.token), p = r.prompts.get(i); if (p) setTimeout(() => p.ai(), 300); pushState(r) }
+    roomBroadcast(r)
+  })
+});
+// 心跳與清理
+setInterval(() => { wss.clients.forEach(ws => { if (!ws.isAlive) return ws.terminate(); ws.isAlive = false; try { ws.ping() } catch (e) { } }) }, 25000);
+setInterval(() => {
+  const now = Date.now();
+  for (const r of [...rooms.values()]) {
+    if (!r.started) { // 大廳：斷線超過 90 秒的人移出
+      r.seats.forEach((x, i) => { if (x && x.tok && !isOn(x.tok)) { const s = sessions.get(x.tok); if (s && now - (s.lastSeen || 0) > 90000) { s.code = null; r.seats[i] = null; if (r.host === x.tok) { const nx = r.seats.find(y => y && y.tok); r.host = nx ? nx.tok : null } roomBroadcast(r) } } });
+    }
+    const anyOn = r.seats.some(x => x && x.tok && isOn(x.tok)), anyTok = r.seats.some(x => x && x.tok);
+    if (!anyTok) { destroyRoom(r, '房間已無玩家'); continue }
+    if (!anyOn) { r.emptySince = r.emptySince || now; if (now - r.emptySince > (r.started ? 10 * 60000 : 3 * 60000)) destroyRoom(r, '所有玩家離線過久') } else r.emptySince = null;
+  }
+  for (const [t, s] of sessions) if (!s.ws && !s.code && now - (s.lastSeen || 0) > 3600000) sessions.delete(t);
+}, 15000);
+srv.on('error', e => { console.error('server error', e); process.exit(1) });
+const HOST = process.env.HOST || '0.0.0.0';
+srv.listen(PORT, HOST, () => console.log(new Date().toISOString(), `listening http://${HOST}:${PORT}`, 'speed', SPEED));
+// 優雅關機：Render 重新部署／休眠前會送 SIGTERM（預設 30 秒後才 SIGKILL）
+function shutdown(sig) {
+  if (shuttingDown) return; shuttingDown = true;
+  console.log(new Date().toISOString(), sig, 'received, shutting down');
+  wss.clients.forEach(ws => { send(ws, { k: 'restart', m: '伺服器重新啟動中，稍後會自動重新連線…' }); try { ws.close(1012, 'server restart') } catch (e) { } });
+  for (const r of rooms.values()) if (r.game) r.game.dead = true;
+  srv.close(() => process.exit(0));
+  setTimeout(() => process.exit(0), 5000).unref();
+}
+process.on('SIGTERM', () => shutdown('SIGTERM'));
+process.on('SIGINT', () => shutdown('SIGINT'));
+process.on('uncaughtException', e => console.error('uncaught', e));
