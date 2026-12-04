@@ -2,7 +2,7 @@
   "name": "mahjong-online",
   "version": "1.0.0",
   "private": true,
-  "description": "美式換牌台灣麻將・好友連線版（台灣16張，伺服器權威 WebSocket）",
+  "description": "美式換牌台灣麻將・好友連線版（台灣16張含花牌，伺服器權威 WebSocket）",
   "main": "server.js",
   "scripts": {
     "start": "node server.js"

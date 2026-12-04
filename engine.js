@@ -1,10 +1,13 @@
 'use strict';
 // 台灣16張「美式換牌」麻將 — 伺服器權威規則引擎
-// 規則移植自原版 src/mahjong-server/public/index.html（136張無花、三階段換牌、碰/槓/胡、聽牌鎖牌、台數表）
+// 規則移植自原版 src/mahjong-server/public/index.html（三階段換牌、碰/槓/胡、聽牌鎖牌、台數表）
 // 新增：吃牌（僅下家、可由房主關閉）。修正：碰/吃後不再誤判為自摸。
+// v3 新增：8 張花牌（共144張，id 136-143 = 春夏秋冬梅蘭菊竹）、補花（含開局與連續補花，從牌尾補）、
+//   正花／花槓／八仙過海／七搶一、三元牌（每組中發白刻/槓 1 台，大小三元不另計）、搶槓（加槓時可搶，+1台）。
 const CFG = { base: 1, ronMult: 2, seeWind: false };
 const CATN = ['萬子', '筒子', '條子', '字牌'];
 const ty = id => id >> 2, cat = t => t < 9 ? 0 : t < 18 ? 1 : t < 27 ? 2 : 3;
+const FN = '春夏秋冬梅蘭菊竹', isF = id => id >= 136, fname = id => FN[id - 136];
 const tname = t => t < 27 ? '一二三四五六七八九'[t % 9] + '萬筒條'[t / 9 | 0] : '東南西北中發白'[t - 27];
 
 function counts(ids) { const c = Array(34).fill(0); ids.forEach(i => c[ty(i)]++); return c }
@@ -56,7 +59,7 @@ class Game {
     this.S = {
       h: [[], [], [], []], m: [[], [], [], []], d: [[], [], [], []], wall: [], dealer: 0, rw: 0, hi: 0, run: 0, nd: 0, call: 0, ld: -1, kb: 0,
       tn: [0, 0, 0, 0], lk: [0, 0, 0, 0], dw: -1, sc: [0, 0, 0, 0], names: o.names.slice(), cur: -1, lastD: -1, lastId: -1, rv: 0,
-      phase: 'idle', msg: '', res: null, sel: [0, 0, 0, 0], xinfo: null
+      phase: 'idle', msg: '', res: null, sel: [0, 0, 0, 0], xinfo: null, f: [[], [], [], []]
     };
   }
   chk() { if (this.dead) throw new Aborted('aborted') }
@@ -130,6 +133,48 @@ class Game {
     this.S.sel[seat] = 1; return this.aiPick(seat, c)
   }
 
+  // ===== 花牌 =====
+  // 亮出一張花；若因此成立八仙過海／七搶一則直接結束本局並回傳 true
+  async reveal(s, id) {
+    const S = this.S; S.f[s].push(id); this.ev({ k: 'flower', seat: s, id }); this.msg(`${S.names[s]} 補花【${fname(id)}】`); await this.sleep(300);
+    if (S.f[s].length === 8) { await this.end(s, '八仙過海'); return true }
+    const o = [0, 1, 2, 3].find(q => q !== s && S.f[q].length === 7);
+    if (o != null) { await this.end(o, '七搶一', s); return true }
+    return false
+  }
+  // 摸一張牌（back=true 從牌尾），遇花亮出並從牌尾補；回傳牌 id，-1 = 牌摸完，-2 = 花牌直接胡牌已結束
+  async draw(t, back) {
+    const S = this.S;
+    for (; ;) {
+      if (!S.wall.length) return -1;
+      const id = back ? S.wall.shift() : S.wall.pop();
+      if (!isF(id)) { S.h[t].push(id); S.ld = id; S.dw = id; return id }
+      if (await this.reveal(t, id)) return -2;
+      back = true
+    }
+  }
+  async dealFlowers(D) {
+    const S = this.S; let any = false;
+    for (let k = 0; k < 4; k++) {
+      const s = (D + k) % 4, fl = S.h[s].filter(isF); if (!fl.length) continue; any = true;
+      S.h[s] = S.h[s].filter(x => !isF(x));
+      for (const f of fl) if (await this.reveal(s, f)) return true;
+      for (let i = 0; i < fl.length; i++) { const r = await this.draw(s, true); if (r === -2) return true; if (r === -1) throw new Error('牌牆不足') }
+    }
+    if (any) { this.msg('補花完成'); await this.sleep(400) }
+    return false
+  }
+  // 搶槓：t 加槓 id 時，其他家可胡這張就可搶（暗槓不可搶）
+  async robKong(t, id) {
+    const S = this.S, order = [1, 2, 3].map(k => (t + k) % 4), cand = order.filter(s => win([...S.h[s], id]));
+    if (!cand.length) return false;
+    const req = { t: 'claim', id, from: t, hu: 1, rob: 1 };
+    const ans = await Promise.all(cand.map(s => this.hum(s) ? this.ask(s, req) : Promise.resolve(this.ai(s, req))));
+    const k = cand.findIndex((s, i) => ans[i] && ans[i].a === 'hu'); if (k < 0) return false;
+    const s = cand[k]; S.h[t] = S.h[t].filter(x => x !== id); S.h[s].push(id); S.ld = id;
+    this.ev({ k: 'claim', seat: s, a: 'hu', id }); await this.end(s, '搶槓', t); return true
+  }
+
   async run() {
     try { for (; ;) await this.round() }
     catch (e) { if (!(e instanceof Aborted)) throw e }
@@ -138,11 +183,14 @@ class Game {
   async round() {
     const S = this.S;
     if (S.rw > 3) { S.rw = 0; S.hi = 0; S.dealer = 0; S.run = 0; S.sc = [0, 0, 0, 0] }
-    const deck = [...Array(136).keys()];
-    for (let i = 135; i > 0; i--) { const j = this.rng() * (i + 1) | 0;[deck[i], deck[j]] = [deck[j], deck[i]] }
+    const deck = [...Array(144).keys()];
+    for (let i = 143; i > 0; i--) { const j = this.rng() * (i + 1) | 0;[deck[i], deck[j]] = [deck[j], deck[i]] }
     for (let s = 0; s < 4; s++) { S.h[s] = deck.splice(0, s === S.dealer ? 17 : 16); S.m[s] = []; S.d[s] = [] }
-    Object.assign(S, { wall: deck, nd: 0, call: 0, ld: -1, kb: 0, tn: [0, 0, 0, 0], lk: [0, 0, 0, 0], dw: -1, rv: 0, lastD: -1, lastId: -1, cur: -1, res: null, phase: 'x1', sel: [0, 0, 0, 0], xinfo: null });
+    Object.assign(S, { wall: deck, nd: 0, call: 0, ld: -1, kb: 0, tn: [0, 0, 0, 0], lk: [0, 0, 0, 0], dw: -1, rv: 0, lastD: -1, lastId: -1, cur: -1, res: null, phase: 'x1', sel: [0, 0, 0, 0], xinfo: null, f: [[], [], [], []] });
     this.ev({ k: 'deal' });
+    // 開局補花（莊家起依序，補進的若又是花則繼續補）
+    if (await this.dealFlowers(S.dealer)) return;
+    S.ld = -1; S.dw = -1;
     // 階段一
     this.msg('【第一階段】每人選4張牌交給下家');
     const sel = await Promise.all([0, 1, 2, 3].map(s => this.pick(s, null, '【第一階段】選4張交給下家')));
@@ -172,17 +220,18 @@ class Game {
     const S = this.S;
     let t = D, skip = true, noTsumo = false;
     for (; ;) {
-      if (!skip) { if (!S.wall.length) return this.end(null); S.h[t].push(S.ld = S.wall.pop()); S.kb = 0; S.dw = S.ld; this.ev({ k: 'draw', seat: t }) }
+      if (!skip) { S.kb = 0; S.cur = t; const r = await this.draw(t, false); if (r === -1) return this.end(null); if (r === -2) return; this.ev({ k: 'draw', seat: t }) }
       const chkT = !noTsumo; skip = false; noTsumo = false; S.cur = t; this.msg(`輪到 ${S.names[t]}`);
       if (chkT && win(S.h[t])) { if (await this.ask(t, { t: 'tsumo' })) return this.end(t, '自摸') }
       for (; ;) {
         const os = S.lk[t] ? [] : this.kongOpts(t); if (!os.length) break;
         const oi = await this.ask(t, { t: 'kong', opts: os.map(o => ({ k: o.k, t: o.t, l: o.l })) });
         const o = (typeof oi === 'number' && oi >= 0) ? os[oi] : null; if (!o) break;
+        if (o.k === 'j' && await this.robKong(t, S.h[t].find(x => ty(x) === o.t))) return;
         if (o.k === 'a') { const four = S.h[t].filter(x => ty(x) === o.t); S.h[t] = S.h[t].filter(x => ty(x) !== o.t); S.m[t].push({ k: 'k', ids: four, c: 1 }) }
         else { const i = S.h[t].find(x => ty(x) === o.t); S.h[t] = S.h[t].filter(x => x !== i); const m = S.m[t].find(m => m.k === 'p' && ty(m.ids[0]) === o.t); m.ids.push(i); m.k = 'k' }
         this.ev({ k: 'claim', seat: t, a: 'kong' });
-        if (!S.wall.length) return this.end(null); S.h[t].push(S.ld = S.wall.shift()); S.kb = 1; S.call = 1; S.dw = S.ld; this.upd();
+        S.kb = 1; S.call = 1; { const r = await this.draw(t, true); if (r === -1) return this.end(null); if (r === -2) return } this.upd();
         if (win(S.h[t]) && await this.ask(t, { t: 'tsumo', kb: 1 })) return this.end(t, '自摸')
       }
       let id, dec = false; const lk = S.lk[t] && S.ld >= 0 && S.h[t].includes(S.ld);
@@ -237,7 +286,7 @@ class Game {
           } else {
             const same = S.h[s].filter(x => ty(x) === tt), two = same.slice(0, a.a === 'kong' ? 3 : 2);
             S.h[s] = S.h[s].filter(x => !two.includes(x)); S.m[s].push({ k: a.a === 'kong' ? 'k' : 'p', ids: [id, ...two], c: 0, from: t });
-            if (a.a === 'kong') { this.ev({ k: 'claim', seat: s, a: 'kong', id }); if (!S.wall.length) return this.end(null); S.h[s].push(S.ld = S.wall.shift()); S.kb = 1; S.dw = S.ld }
+            if (a.a === 'kong') { this.ev({ k: 'claim', seat: s, a: 'kong', id }); S.cur = s; const r = await this.draw(s, true); if (r === -1) return this.end(null); if (r === -2) return; S.kb = 1 }
             else noTsumo = true
           }
           if (a.a !== 'kong') this.ev({ k: 'claim', seat: s, a: a.a, id });
@@ -249,15 +298,18 @@ class Game {
   }
 
   taiOf(w, how) {
-    const S = this.S, h = S.h[w], ms = S.m[w], wt = S.ld >= 0 ? ty(S.ld) : -1, ron = how === '榮胡', ts = !ron, D = S.dealer;
+    const S = this.S, h = S.h[w], ms = S.m[w], wt = S.ld >= 0 ? ty(S.ld) : -1, ron = how !== '自摸', ts = !ron, D = S.dealer, F = S.f[w].map(x => x - 136), sw = (w - D + 4) % 4;
     const T = [...h, ...ms.flatMap(m => m.ids)].map(ty), hon = T.some(t => t >= 27), su = new Set(T.filter(t => t < 27).map(cat)).size, cl = ms.every(m => m.c), L = [], A = (n, x) => L.push([n, x]);
     if (cl && ts) A(3, '門清自摸'); else { if (ts) A(1, '自摸'); if (cl) A(1, '門清') }
     if (S.kb && ts) A(1, '槓上開花');
-    if (!S.wall.length) A(1, ts ? '海底撈月' : '河底撈魚');
+    if (!S.wall.length && how !== '搶槓') A(1, ts ? '海底撈月' : '河底撈魚');
+    if (how === '搶槓') A(1, '搶槓');
+    // 花牌：正花每張 1 台；同一組四張齊全為花槓 2 台（該組正花已含在內，不另計）
+    for (const g of [0, 4]) { const n = [0, 1, 2, 3].filter(k => F.includes(g + k)).length; if (n === 4) A(2, g ? '花槓（梅蘭菊竹）' : '花槓（春夏秋冬）'); else if (F.includes(g + sw)) A(1, '正花【' + FN[g + sw] + '】') }
     if (ron && h.length === 2 && ms.every(m => !m.c)) A(2, '全求人');
-    if (!hon) A(2, '無字無花'); if (h.length === 17 && pairs8(counts(h))) A(8, '八小對'); if (!S.call && S.tn[w]) A(S.tn[w] === 2 ? 8 : 4, S.tn[w] === 2 ? '天聽' : '地聽');
+    if (!hon && !F.length) A(2, '無字無花'); if (h.length === 17 && pairs8(counts(h))) A(8, '八小對'); if (!S.call && S.tn[w]) A(S.tn[w] === 2 ? 8 : 4, S.tn[w] === 2 ? '天聽' : '地聽');
     if (su === 0) A(16, '字一色'); else if (su === 1) hon ? A(4, '混一色') : A(8, '清一色');
-    if (!S.call) { if (ts && w === D && S.nd === 0) A(24, '天胡'); else if (w !== D && ((ts && S.nd < 4) || (ron && S.nd === 1))) A(16, '地胡') }
+    if (!S.call) { if (ts && w === D && S.nd === 0) A(24, '天胡'); else if (w !== D && ((ts && S.nd < 4) || (how === '榮胡' && S.nd === 1))) A(16, '地胡') }
     let best = [0, []]; const pre = h.filter(x => x !== S.ld); let nw = 0; if (S.ld >= 0) for (let t = 0; t < 34; t++) if (win([...pre, t * 4])) nw++;
     for (const d of decs(counts(h))) {
       const l = [], a = (n, x) => l.push([n, x]),
@@ -266,10 +318,11 @@ class Game {
       if (nw !== 1) { } else if (d.p === wt) a(1, '單吊');
       else if (d.s.some(x => x[1] === 's' && ((x[0] % 9 === 0 && wt === x[0] + 2) || (x[0] % 9 === 6 && wt === x[0])))) a(1, '邊張');
       else if (d.s.some(x => x[1] === 's' && wt === x[0] + 1)) a(1, '中洞');
-      if (!ts && !ms.length && d.s.every(x => x[1] === 's') && d.p < 27 && nw > 1) a(2, '平胡');
+      if (!ts && !ms.length && d.s.every(x => x[1] === 's') && d.p < 27 && nw > 1 && !F.length) a(2, '平胡');
       if (ks.length === 5) a(4, '碰碰胡');
       if (bk >= 5) a(8, '五暗刻'); else if (bk === 4) a(5, '四暗刻'); else if (bk === 3) a(2, '三暗刻');
-      if (dr === 3) a(8, '大三元'); else if (dr === 2 && d.p > 30) a(4, '小三元');
+      // 三元牌：每組中/發/白刻子或槓 1 台；成立大三元(8)／小三元(4)時已含三元台，不另計
+      if (dr === 3) a(8, '大三元'); else if (dr === 2 && d.p > 30) a(4, '小三元'); else ks.filter(x => x[0] > 30).forEach(x => a(1, '三元牌【' + tname(x[0]) + '】'));
       if (wi.length === 4) a(16, '大四喜'); else if (wi.length === 3 && d.p >= 27 && d.p < 31) a(8, '小四喜');
       if (CFG.seeWind) { if (wi.length) a(wi.length, '見風見台') }
       else { if (wi.includes(27 + S.rw)) a(1, '圈風'); if (wi.includes(27 + ((w - D + 4) % 4))) a(1, '門風') }
@@ -280,9 +333,11 @@ class Game {
 
   async end(w, how, from) {
     const S = this.S; S.rv = 1; S.cur = -1; this.hands++; const D = S.dealer; const d = [0, 0, 0, 0];
-    const res = { w: w ?? -1, how: how || '流局', from: from ?? -1, tai: 0, list: [], dealerTai: 0, delta: d, setEnd: false, winTile: w != null ? S.ld : -1 };
+    const inst = how === '八仙過海' || how === '七搶一';
+    const res = { w: w ?? -1, how: how || '流局', from: from ?? -1, tai: 0, list: [], dealerTai: 0, delta: d, setEnd: false, winTile: w != null && !inst ? S.ld : -1 };
     if (w != null) {
-      const { t, l } = this.taiOf(w, how), ron = how === '榮胡', x = S.run > 0 ? 2 * S.run + 1 : 1, ps = ron ? [from] : [0, 1, 2, 3].filter(s => s !== w);
+      // 八仙過海＝三家各付（同自摸）；七搶一＝補到第8張花的人付（同放槍）；兩者皆 8 台
+      const { t, l } = inst ? { t: 8, l: [[8, how]] } : this.taiOf(w, how), ron = how === '榮胡' || how === '搶槓' || how === '七搶一', x = S.run > 0 ? 2 * S.run + 1 : 1, ps = ron ? [from] : [0, 1, 2, 3].filter(s => s !== w);
       ps.forEach(p => { const v = (CFG.base + t + ((w === D || p === D) ? x : 0)) * (ron ? CFG.ronMult : 1); d[p] -= v; d[w] += v });
       d.forEach((v, i) => S.sc[i] += v);
       res.tai = t; res.list = l; if (w === D || ps.includes(D)) { res.dealerTai = x; res.dealerLbl = S.run > 0 ? '連莊' + S.run : '莊家' }
@@ -305,7 +360,7 @@ class Game {
         n: S.h[s].length,
         hand: (S.rv || (me && s === seat)) ? [...S.h[s]].sort((a, b) => ty(a) - ty(b) || a - b) : null,
         melds: S.m[s].map(m => ({ k: m.k, c: m.c, ids: (m.c && !S.rv && s !== seat) ? m.ids.map(() => -1) : m.ids })),
-        disc: S.d[s]
+        disc: S.d[s], fl: S.f[s]
       })),
       dw: me && S.cur === seat ? S.dw : -1,
       res: S.res
@@ -313,4 +368,4 @@ class Game {
   }
 }
 
-module.exports = { Game, Aborted, win, tenp, okSel, counts, chiOpts, ty, cat, tname, CATN };
+module.exports = { Game, Aborted, win, tenp, okSel, counts, chiOpts, ty, cat, tname, CATN, FN, isF, fname };

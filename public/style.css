@@ -180,3 +180,4 @@ input:focus{border-color:var(--gold)}
 .land #o1,.land #o3{align-self:center}
 .land .ni b{max-width:170px}
 #cmp .wl{font-size:calc(var(--S)*.075)}
+.mld.fl{background:#8b1d1d66;box-shadow:inset 0 0 0 1px #ffcf6b55}

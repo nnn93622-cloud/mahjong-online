@@ -11,7 +11,10 @@ const pairs8 = c => { let o = 0; for (const n of c) { if (n === 1) return false;
 function win(ids) { if (ids.length % 3 !== 2) return false; const c = counts(ids); if (ids.length === 17 && pairs8(c)) return true; for (let i = 0; i < 34; i++) if (c[i] >= 2) { c[i] -= 2; const r = mel(c, 0); c[i] += 2; if (r) return true } return false }
 const tenp = h => h.length % 3 === 1 && [...Array(34).keys()].some(i => win([...h, i * 4]));
 function okSel(hand, sel, c) { if (sel.length !== 4) return false; if (c == null) return true; const k = hand.filter(x => cat(ty(x)) === c).length; return sel.filter(x => cat(ty(x)) === c).length === Math.min(4, k) }
-const tile = (id, cls = '') => id < 0 || id == null ? `<div class="tl bk ${cls}"></div>` : `<div class="tl ${cls}" data-i="${id}" style="--f:url(assets/tiles/t${ty(id)}.svg)"></div>`;
+const tile = (id, cls = '') => id < 0 || id == null ? `<div class="tl bk ${cls}"></div>` : `<div class="tl ${cls}" data-i="${id}" style="--f:url(assets/tiles/${id >= 136 ? 'f' + (id - 136) : 't' + ty(id)}.svg)"></div>`;
+const FN = '春夏秋冬梅蘭菊竹';
+// 花牌：放在副露旁邊
+const flw = s => { const f = (G && G.g.seats[s].fl) || []; return f.length ? `<span class="mld fl" title="花牌">${f.map(id => tile(id)).join('')}</span>` : '' };
 const avImg = i => `assets/avatars/a${(i | 0) % 12}.svg`;
 const LS = { get: k => { try { return localStorage.getItem(k) } catch (e) { return null } }, set: (k, v) => { try { localStorage.setItem(k, v) } catch (e) { } } };
 
@@ -131,7 +134,7 @@ function oppHTML(s) {
   const badges = (g.lk[s] ? '<i class="bdg tg">聽</i>' : '') + (g.phase.startsWith('x') && g.sel[s] ? '<i class="bdg ok">已選</i>' : '') + (G.ai[s] ? '<i class="bdg ai">電腦</i>' : '');
   const backs = p.hand ? p.hand.map(id => tile(id)).join('') : port ? `${tile(-1)}<span class="cntb">×${p.n}</span>` : [...Array(p.n)].map(() => tile(-1)).join('');
   return `<div class="oh">${avHTML(s)}<div class="ni"><b>${esc(G.names[s])}${badges}</b><span class="pt">${g.sc[s] > 0 ? '+' : ''}${g.sc[s]}</span></div></div>
-   <div class="obk">${backs}</div><div class="mlds">${p.melds.map(m => `<span class="mld">${m.ids.map(id => tile(id)).join('')}</span>`).join('')}</div>`;
+   <div class="obk">${backs}</div><div class="mlds">${flw(s)}${p.melds.map(m => `<span class="mld">${m.ids.map(id => tile(id)).join('')}</span>`).join('')}</div>`;
 }
 function avHTML(s) { const g = G.g; return `<div class="av ${g.cur === s ? 'turn' : ''}"><img src="${avImg(G.avs[s])}" alt=""><span class="wn">${WN[(s - g.dealer + 4) % 4]}</span>${g.dealer === s ? `<span class="dl">莊${g.run ? g.run : ''}</span>` : ''}${G.ai[s] && R && R.seats[s] && !R.seats[s].ai ? '<span class="offl">離線</span>' : ''}</div>` }
 
@@ -154,7 +157,7 @@ function render() {
     [0, 1, 2, 3].map(r => `<span class="wd w${r} ${cur === r ? 'on' : ''}">${WN[(seatAt(r) - g.dealer + 4) % 4]}</span>`).join('') + (cur >= 0 ? `<span class="bar b${cur}"></span>` : '');
   // 我的資訊
   const mp = g.seats[you];
-  $('#myinfo').innerHTML = `<div class="oh">${avHTML(you)}<div class="ni"><b>${esc(G.names[you])}（你）${g.lk[you] ? '<i class="bdg tg">聽</i>' : ''}</b><span class="pt">${g.sc[you] > 0 ? '+' : ''}${g.sc[you]}</span></div></div><div class="mlds">${mp.melds.map(m => `<span class="mld">${m.ids.map(id => tile(id)).join('')}</span>`).join('')}</div>`;
+  $('#myinfo').innerHTML = `<div class="oh">${avHTML(you)}<div class="ni"><b>${esc(G.names[you])}（你）${g.lk[you] ? '<i class="bdg tg">聽</i>' : ''}</b><span class="pt">${g.sc[you] > 0 ? '+' : ''}${g.sc[you]}</span></div></div><div class="mlds">${flw(you)}${mp.melds.map(m => `<span class="mld">${m.ids.map(id => tile(id)).join('')}</span>`).join('')}</div>`;
   // 手牌
   const hand = mp.hand || [];
   if (ui.prevHand && g.phase.startsWith('x')) { /* 換牌後標示新牌 */ }
@@ -193,7 +196,7 @@ function render() {
       ban = ui.ting ? '聽牌模式：選一張打出後會聽牌的牌（暗色的牌不可打）' : '輪到你出牌：點一張牌升起，再點一次打出';
       if (req.canTing) acts = `<button class="ab ting ${ui.ting ? 'on' : ''}" data-a="ting">聽</button>`;
     } else if (mode === 'claim') {
-      ban = `${esc(G.names[req.from])} 打出【${tname(ty(req.id))}】`;
+      ban = req.rob ? `${esc(G.names[req.from])} 加槓【${tname(ty(req.id))}】，可以搶槓胡！` : `${esc(G.names[req.from])} 打出【${tname(ty(req.id))}】`;
       if (ui.chi && req.chi) acts = req.chi.map((c, i) => `<button class="chiopt" data-a="chi" data-v="${i}">${[req.id, ...c].sort((a, b) => ty(a) - ty(b)).map(id => tile(id)).join('')}</button>`).join('') + `<button class="ab guo" data-a="chiback">返回</button>`;
       else acts = (req.hu ? `<button class="ab hu" data-a="claim" data-v="hu">胡</button>` : '') + (req.kong ? `<button class="ab gang" data-a="claim" data-v="kong">槓</button>` : '') + (req.pong ? `<button class="ab peng" data-a="claim" data-v="pong">碰</button>` : '') + (req.chi ? `<button class="ab chi" data-a="chi0">吃</button>` : '') + `<button class="ab guo" data-a="claim" data-v="pass">過</button>`;
     }
@@ -244,6 +247,7 @@ function handleEvents(evs, first) {
     if (e.k === 'deal') { SND.deal(); ui.prevDisc = [0, 0, 0, 0]; ui.got = new Set(); ui.prevHand = hand.slice(); $('#ovl').classList.add('hide') }
     else if (e.k === 'discard') { SND.tile(); if (e.ting) setTimeout(() => { callout(e.seat, '聽', 'ting'); SND.claim('ting') }, 250) }
     else if (e.k === 'claim') { const m = { chi: ['吃', 'chi'], pong: ['碰', 'peng'], kong: ['槓', 'gang'], hu: ['胡', 'hu'] }[e.a]; if (m) { callout(e.seat, m[0], m[1]); SND.claim(e.a) } }
+    else if (e.k === 'flower') { SND.tile(); callout(e.seat, '補花', 'ting') }
     else if (e.k === 'swap') { SND.swap(); const prev = new Set(ui.prevHand || []); ui.got = new Set(hand.filter(x => !prev.has(x))); setTimeout(() => { ui.got = new Set(); }, 1700) }
     else if (e.k === 'win') { winFx(e.seat, e.how); }
     else if (e.k === 'drawgame') { SND.draw() }
@@ -252,7 +256,7 @@ function handleEvents(evs, first) {
 }
 function winFx(s, how) {
   SND.win(); ui.winFxUntil = Date.now() + 2000;
-  const f = document.createElement('div'); f.className = 'winfx'; f.innerHTML = `<div class="rays"></div><div class="big">${how === '自摸' ? '自摸' : '胡'}<small>${esc(G.names[s])}</small></div>`;
+  const f = document.createElement('div'); f.className = 'winfx'; f.innerHTML = `<div class="rays"></div><div class="big">${how === '自摸' ? '自摸' : how === '榮胡' ? '胡' : esc(how)}<small>${esc(G.names[s])}</small></div>`;
   document.body.appendChild(f); setTimeout(() => f.remove(), 2000);
   confetti(); setTimeout(render, 2050)
 }
@@ -272,8 +276,8 @@ function renderSettle() {
   if (r.w >= 0) {
     const ws = g.seats[r.w];
     h += `<h2>${esc(G.names[r.w])}　${r.how}！</h2>`;
-    h += `<div class="whand">${(ws.hand || []).map(id => tile(id, id === r.winTile ? 'wt' : '')).join('')}${ws.melds.map(m => `<span class="mld">${m.ids.map(id => tile(id)).join('')}</span>`).join('')}</div>`;
-    h += `<div class="chips">${r.list.map(([n, x]) => `<span class="chip">${esc(x)} ${n}台</span>`).join('')}${r.dealerTai ? `<span class="chip">${esc(r.dealerLbl)} ${r.dealerTai}台</span>` : ''}<span class="chip tot">共 ${r.tai + (r.dealerTai || 0)} 台${r.how === '榮胡' ? `・放槍：${esc(G.names[r.from])}` : ''}</span></div>`;
+    h += `<div class="whand">${(ws.hand || []).map(id => tile(id, id === r.winTile ? 'wt' : '')).join('')}${ws.melds.map(m => `<span class="mld">${m.ids.map(id => tile(id)).join('')}</span>`).join('')}${flw(r.w)}</div>`;
+    h += `<div class="chips">${r.list.map(([n, x]) => `<span class="chip">${esc(x)} ${n}台</span>`).join('')}${r.dealerTai ? `<span class="chip">${esc(r.dealerLbl)} ${r.dealerTai}台</span>` : ''}<span class="chip tot">共 ${r.tai + (r.dealerTai || 0)} 台${r.from >= 0 ? `・${r.how === '榮胡' ? '放槍' : '付台'}：${esc(G.names[r.from])}` : ''}</span></div>`;
   } else h += `<h2>流局</h2><div style="text-align:center;opacity:.85">牌摸完了，莊家連莊</div>`;
   h += `<div class="scores">${[0, 1, 2, 3].map(s => `<div class="sc1 ${s === r.w ? 'w' : ''}"><img src="${avImg(G.avs[s])}" alt=""><b>${esc(G.names[s])}</b><span class="d ${r.delta[s] > 0 ? 'p' : r.delta[s] < 0 ? 'n' : ''}">${r.delta[s] > 0 ? '+' : ''}${r.delta[s]}</span><span>總分 ${g.sc[s]}</span></div>`).join('')}</div>`;
   h += `<details><summary style="font-size:13px">查看各家手牌</summary><div class="ohands">${[0, 1, 2, 3].filter(s => s !== r.w).map(s => `<div><b style="width:70px">${esc(G.names[s])}</b>${(g.seats[s].hand || []).map(id => tile(id)).join('')}</div>`).join('')}</div></details>`;
