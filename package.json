@@ -6,7 +6,7 @@
   "main": "server.js",
   "scripts": {
     "start": "node server.js",
-    "test": "node tests/unit-tai.js && node tests/unit-ai.js",
+    "test": "node tests/unit-tai.js && node tests/unit-ai.js && node tests/unit-coins.js && node tests/e2e-tiers.js",
     "sim": "node tests/sim.js 5000",
     "duel": "node tests/duel.js 200"
   },
