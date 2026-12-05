@@ -377,8 +377,8 @@ function renderSettle() {
     const ws = g.seats[r.w];
     h += `<h2>${esc(G.names[r.w])}　${r.how}！</h2>`;
     h += `<div class="whand">${(ws.hand || []).map(id => tile(id, id === r.winTile ? 'wt' : '')).join('')}${ws.melds.map(m => `<span class="mld">${m.ids.map(id => tile(id)).join('')}</span>`).join('')}${flw(r.w)}</div>`;
-    const an = ui.settleAnim, items = [...r.list, ...(r.dealerTai ? [[r.dealerTai, r.dealerLbl]] : [])];
-    h += `<div class="chips ${an ? 'anim' : ''}">${items.map(([n, x], i) => `<span class="chip" style="--d:${i * .18}s">${esc(x)} ${n}台</span>`).join('')}<span class="chip tot" style="--d:${items.length * .18}s">共 <b id="taiN" data-n="${r.tai + (r.dealerTai || 0)}">${an ? 0 : r.tai + (r.dealerTai || 0)}</b> 台${r.from >= 0 ? `・${r.how === '榮胡' ? '放槍' : '付台'}：${esc(G.names[r.from])}` : ''}</span></div>`;
+    const an = ui.settleAnim, totTai = (r.tai | 0) + (r.dealerTai | 0), items = [...r.list, ...(r.dealerTai ? [[r.dealerTai, r.dealerLbl]] : [])];
+    h += `<div class="chips ${an ? 'anim' : ''}">${items.map(([n, x], i) => `<span class="chip" style="--d:${i * .18}s">${esc(x)} ${n}台</span>`).join('')}<span class="chip tot" style="--d:${items.length * .18}s">共 <b id="taiN" data-n="${totTai}">${totTai}</b> 台${r.from >= 0 ? `・${r.how === '榮胡' ? '放槍' : '付台'}：${esc(G.names[r.from])}` : ''}</span></div>`;
   } else h += `<h2>流局</h2><div style="text-align:center;opacity:.85">牌摸完了，莊家連莊</div>`;
   h += `<div class="scores">${[0, 1, 2, 3].map(s => `<div class="sc1 ${s === r.w ? 'w' : ''}"><img src="${avImg(G.avs[s])}" alt=""><b>${esc(G.names[s])}</b><span class="d ${r.delta[s] > 0 ? 'p' : r.delta[s] < 0 ? 'n' : ''}">${r.delta[s] > 0 ? '+' : ''}${r.delta[s]}</span><span>總分 ${g.sc[s]}</span></div>`).join('')}</div>`;
   if (G.tier) {
@@ -400,9 +400,9 @@ function renderSettle() {
   h += `</div>`;
   o.innerHTML = h; o.classList.remove('hide');
   if (ui.settleAnim) {
-    ui.settleAnim = false; const e = $('#taiN'), n = e ? +e.dataset.n : 0, cnt = $$('.chips.anim .chip').length;
+    ui.settleAnim = false; const cnt = $$('.chips.anim .chip').length;
     for (let i = 0; i < cnt; i++) setTimeout(() => SND.chip(i), i * 180);
-    if (e) { let k = 0; const step = () => { if (!document.body.contains(e)) return; e.textContent = k; if (k++ < n) setTimeout(step, Math.max(30, 600 / Math.max(1, n))) }; setTimeout(step, 150) }
+    // 「共 N 台」一開始就顯示胡牌台＋莊家／連莊台，不再從 0 往上跳（避免停在中間值）
   }
 }
 setInterval(() => { const e = $('#ncd'); if (e && G && G.prompt) e.textContent = '(' + Math.max(0, Math.ceil((ui.deadline - Date.now()) / 1000)) + ')' }, 500);

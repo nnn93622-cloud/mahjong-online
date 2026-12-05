@@ -25,7 +25,12 @@ const VP = { desktop: [{ width: 1280, height: 800 }, {}], mobile: [{ width: 390,
       assert.strictEqual(c.pay, c.base + c.tai * c.perTai, '應付應為 底＋台×每台');
       assert.strictEqual(c.base, 50); assert.strictEqual(c.perTai, 20);
       if (c.howKind === 'draw') { assert.strictEqual(c.d, 0); assert.strictEqual(c.pay, 0) }
-      else { assert(c.formula === `${c.base} + ${c.tai}×${c.perTai} = ${c.pay}`, c.formula); assert(/底/.test(info.txt) && /台/.test(info.txt), info.txt) }
+      else {
+        assert(c.formula === `${c.base} + ${c.tai}×${c.perTai} = ${c.pay}`, c.formula); assert(/底/.test(info.txt) && /台/.test(info.txt), info.txt);
+        const badge = (await p.textContent('#taiN') || '').trim();
+        const expectTai = String(c.tai); // 與幣公式同一套：res.tai + res.dealerTai
+        assert.strictEqual(badge, expectTai, `「共 N 台」應為 ${expectTai}（公式 ${c.formula}${c.dealerTai ? '，含莊家／連莊 ' + c.dealerTai + ' 台' : ''}），畫面是「共 ${badge} 台」`);
+      }
       assert.strictEqual(c.bal, bal + c.d); assert(c.bal >= 0);
       assert.strictEqual((await p.textContent('#coinN')).replace(/,/g, ''), String(c.bal));
       // 放槍胡家應收最多應付額／自摸最多 3 倍；輸家付出不會超過應付或餘額
@@ -33,7 +38,7 @@ const VP = { desktop: [{ width: 1280, height: 800 }, {}], mobile: [{ width: 390,
       if (c.howKind === 'tsumo' && c.d > 0) assert(c.d <= 3 * c.pay);
       if (c.d < 0) assert(c.d >= -c.pay && c.d >= -bal);
       bal = c.bal; hands++; log(`第 ${hands} 局：${c.how} ${c.tai}台 ${c.formula} → 幣 ${c.d >= 0 ? '+' : ''}${c.d}${c.capped ? '（封頂）' : ''}，餘額 ${bal}`);
-      if (!shot || c.d !== 0) { await p.waitForTimeout(500); await p.screenshot({ path: `${OUT}/e2e-settle-coins-${MODE}.png` }); shot = true }
+      if (!shot || c.d !== 0) { await p.waitForTimeout(500); const pth = `${OUT}/e2e-settle-coins-${c.dealerTai ? 'fixed-' : ''}${MODE}.png`; await p.screenshot({ path: pth }); if (c.dealerTai) await p.screenshot({ path: `${OUT}/e2e-settle-coins-fixed-${MODE}.png` }); shot = true }
       await p.click('[data-a="next"]', { timeout: 5000 });
       if (bal >= 200) { await p.waitForFunction(() => !G.g || G.g.phase !== 'end', null, { timeout: 30000 }); continue }
       if (bal < 200) { // 低於第 1 級門檻 200：被請回大廳、出現補給
