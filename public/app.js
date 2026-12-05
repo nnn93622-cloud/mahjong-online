@@ -133,6 +133,7 @@ document.addEventListener('click', e => {
   else if (t.id === 'bLb') { SND.init(); SND.click(); lbDlg() }
   else if (t.id === 'bLogin' || t.id === 'bReg') { const n = $('#aName').value.trim(), pw = $('#aPw').value; if (n.length < 2 || pw.length < 6) { $('#authErr').textContent = '名稱至少 2 字、密碼至少 6 字'; return } $('#authErr').textContent = '處理中…'; send({ k: t.id === 'bReg' ? 'register' : 'login', name: n, pw, av: me.av }) }
 });
+document.addEventListener('click', e => { const b = e.target.closest('#lbTabs button'); if (!b) return; const t = document.getElementById(b.dataset.go); if (t) t.scrollIntoView({ behavior: 'smooth', block: 'start' }); document.querySelectorAll('#lbTabs button').forEach(x => x.classList.toggle('on', x === b)) });
 document.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target && e.target.id === 'aPw') $('#bLogin').click() });
 function getNick() { if (acct) { me.name = acct.name; return me.name } const n = $('#nick').value.trim().slice(0, 8); if (!n) { $('#lerr').textContent = '請先輸入暱稱'; $('#nick').focus(); return null } me.name = n; LS.set('mj2_name', n); return n }
 $('#bCreate').onclick = () => { SND.init(); SND.click(); if (!getNick()) return; $('#lerr').textContent = ''; send({ k: 'create', name: me.name, av: me.av }) };
@@ -186,7 +187,7 @@ const rel = s => (s - G.you + 4) % 4, seatAt = r => (G.you + r) % 4;
 function oppHTML(s) {
   const g = G.g, p = g.seats[s], port = $('#game').classList.contains('port') || $('#game').classList.contains('compact');
   const badges = (g.lk[s] ? '<i class="bdg tg">聽</i>' : '') + (g.phase.startsWith('x') && g.sel[s] ? '<i class="bdg ok">已選</i>' : '') + (G.ai[s] ? '<i class="bdg ai">電腦</i>' : '');
-  const backs = p.hand ? p.hand.map(id => tile(id)).join('') : port ? `${tile(-1)}<span class="cntb">×${p.n}</span>` : [...Array(p.n)].map(() => tile(-1)).join('');
+  const backs = p.hand ? p.hand.map(id => tile(id)).join('') : port ? `${tile(-1)}<span class="cntb">×${p.n}</span>` : [...Array(p.n)].map(() => tile(-1, rel(s) % 2 ? 'lie' : '')).join('');
   return `<div class="oh">${avHTML(s)}<div class="ni"><b>${esc(G.names[s])}${badges}</b><span class="pt">${g.sc[s] > 0 ? '+' : ''}${g.sc[s]}</span></div></div>
    <div class="obk">${backs}</div><div class="mlds">${flw(s)}${p.melds.map(m => `<span class="mld">${m.ids.map(id => tile(id)).join('')}</span>`).join('')}</div>`;
 }
