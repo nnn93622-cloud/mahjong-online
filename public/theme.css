@@ -310,3 +310,27 @@ html:has(body.legal-body),body.legal-body{overflow:auto;height:auto;-webkit-user
 #banner.timed.hot{animation:tmhot3 .5s infinite alternate}
 @keyframes tmhot3{to{box-shadow:0 0 0 2px #ff6b5e,0 8px 24px #ff6b5e66}}
 #acts{bottom:calc(100% + 84px)}
+
+/* 開私人房：底台／將數 */
+.cr-list,.cr-sets{display:flex;flex-direction:column;gap:8px;width:100%}
+.cr-sets{flex-direction:row;flex-wrap:wrap;align-items:center}
+.cr-t,.cr-s{border:1px solid #ffffff22;background:#ffffff0a;color:#e8f3ec;border-radius:12px;padding:10px 12px;text-align:left;cursor:pointer}
+.cr-t b{display:block;font-size:18px;letter-spacing:1px}.cr-t small{opacity:.75}
+.cr-t.on,.cr-s.on{border-color:#f2c14e;background:#f2c14e22;color:#ffe9a3}
+.cr-t.lock{opacity:.55}
+.cr-s{flex:1;min-width:72px;text-align:center;font-weight:700}
+.cr-note{width:100%;opacity:.7;font-size:12px}
+#stand{z-index:40;display:flex;align-items:center;justify-content:center}
+#stand.hide{display:none}
+#stand .stand{width:min(92vw,440px);padding:22px 20px 18px;display:flex;flex-direction:column;gap:12px}
+#stand h3{margin:0;text-align:center;color:#f2c14e}
+#stand .st-sub{text-align:center;opacity:.8;font-size:13px;margin:0}
+.st-list{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:8px}
+.st-row{display:flex;align-items:center;gap:10px;background:#ffffff0a;border:1px solid #ffffff14;border-radius:12px;padding:10px 12px}
+.st-row img{width:36px;height:36px;border-radius:50%}
+.st-row b{flex:1}.st-row b small{margin-left:6px;opacity:.65;font-weight:500}
+.st-row .rk{width:28px;height:28px;border-radius:50%;display:flex;align-items:center;justify-content:center;background:#ffffff14;font-weight:800}
+.st-row.r1 .rk{background:#f2c14e;color:#3b2400}
+.st-row .d{font-size:20px;font-weight:800;font-variant-numeric:tabular-nums}
+.st-row .d.p{color:#7be0a4}.st-row .d.n{color:#ff8a80}
+#invMeta b{color:#8b1e1e}

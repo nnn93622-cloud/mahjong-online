@@ -1,4 +1,4 @@
-// 伺服器層（真 WebSocket）：場館門檻、快速配對、電腦補位、好友房不計幣
+// 伺服器層（真 WebSocket）：場館門檻、快速配對、電腦補位、私人房計幣
 const { spawn } = require('child_process'), WebSocket = require('ws'), os = require('os'), path = require('path'), fs = require('fs'), assert = require('assert');
 const PORT = 18900 + (process.pid % 90), dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mjtier-'));
 let pass = 0, fail = 0;
@@ -31,7 +31,7 @@ function client(gid) {
     const w = await (async () => { const t0 = Date.now(); for (; ;) { const m = a.msgs.slice(n0).find(x => x.k === 'wallet' && !x.guest); if (m) return m; if (Date.now() - t0 > 6000) throw new Error('no member wallet'); await new Promise(r => setTimeout(r, 30)) } })();
     assert.strictEqual(w.coins, 5000); let n = a.msgs.length; a.send({ k: 'play', tier: 3 }); const e = await a.wait('err', 4000, n); assert(e.m.includes('還差 5000'), e.m);
     n = a.msgs.length; a.send({ k: 'play', tier: 2, name: '會員', av: 1 }); const r = await a.wait('room', 4000, n); assert.strictEqual(r.room.tier.id, 2); assert.strictEqual(r.room.tier.base, 100); assert.strictEqual(r.room.tier.tai, 50); a.ws.close() });
-  await ok('好友房照舊：不計幣、沒有場館', async () => { const g4 = client('e5'.repeat(16)); await g4.hello(); g4.send({ k: 'create', name: '房主', av: 1 }); const r = await g4.wait('room'); assert.strictEqual(r.room.tier, null); g4.send({ k: 'start' }); const st = await g4.wait('st', 6000); assert.strictEqual(st.tier, null); g4.ws.close() });
+  await ok('私人房預設 50/20、1 將，會計幣', async () => { const g4 = client('e5'.repeat(16)); await g4.hello(); g4.send({ k: 'create', name: '房主', av: 1 }); const r = await g4.wait('room'); assert.strictEqual(r.room.priv, true); assert.strictEqual(r.room.tier.base, 50); assert.strictEqual(r.room.sets, 1); g4.send({ k: 'start' }); const st = await g4.wait('st', 6000); assert.strictEqual(st.tier.base, 50); assert.strictEqual(st.g.sets, 1); g4.ws.close() });
   g1.ws.close(); g2.ws.close(); srv.kill();
   console.log(`e2e tiers: ${pass} passed, ${fail} failed`); process.exit(fail ? 1 : 0)
 })().catch(e => { console.log('FAIL', e.message); process.exit(1) });

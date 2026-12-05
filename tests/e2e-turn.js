@@ -15,7 +15,7 @@ function client(gid, token) {
   return c;
 }
 async function mkRoom(n, opts = {}) {
-  const cs = []; for (let i = 0; i < n; i++) { const c = client(('a' + i + opts.salt).padEnd(32, '0').slice(0, 32)); await c.open; cs.push(c) }
+  const cs = []; for (let i = 0; i < n; i++) { const c = client(('ab' + i + Buffer.from(String(opts.salt || '')).toString('hex')).padEnd(32, '0').slice(0, 32)); await c.open; cs.push(c) }
   const h = cs[0]; await h.wait(m => m.k === 'session'); h.send({ k: 'create', name: '房主', av: 1 }); const code = (await h.wait(m => m.k === 'room')).room.code;
   for (let i = 1; i < n; i++) { cs[i].send({ k: 'join', code, name: '玩家' + i, av: 2 }); await cs[i].wait(m => m.k === 'room') }
   return { cs, h, code }

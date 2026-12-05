@@ -58,6 +58,8 @@ class Game {
   constructor(o) {
     this.io = o.io; this.speed = o.speed ?? 1; this.chi = o.chi !== false; this.skip2 = o.skip2 !== false; this.rng = o.rng || Math.random; this.aiLevels = o.aiLevels || [2, 2, 2, 2];
     this.dead = false; this.hands = 0;
+    this.sets = Math.max(0, o.sets | 0); // 0＝不限將數（場館）；1–3＝打完指定將數後結束
+    this.setI = 1; this.done = false; this.quick = !!o.quick; // quick 只給測試：每手直接讓下家自摸，用來數風圈
     this.S = {
       h: [[], [], [], []], m: [[], [], [], []], d: [[], [], [], []], wall: [], dealer: 0, rw: 0, hi: 0, run: 0, nd: 0, call: 0, ld: -1, kb: 0,
       tn: [0, 0, 0, 0], lk: [0, 0, 0, 0], dw: -1, sc: [0, 0, 0, 0], names: o.names.slice(), cur: -1, lastD: -1, lastId: -1, rv: 0,
@@ -211,14 +213,36 @@ class Game {
     this.ev({ k: 'claim', seat: s, a: 'hu', id }); await this.end(s, '搶槓', t); return true
   }
 
+  // 胡家／流局之後的莊、圈、將：莊家胡或流局則連莊；否則過莊，同一圈 4 位莊家打完就進下一風圈；4 個風圈＝1 將
+  nextDeal(w) {
+    const S = this.S, nx = { run: S.run, dealer: S.dealer, hi: S.hi, rw: S.rw };
+    if (w == null || w === S.dealer) nx.run++;
+    else { nx.run = 0; nx.dealer = (S.dealer + 1) % 4; if (++nx.hi > 3) { nx.hi = 0; nx.rw++ } }
+    return nx
+  }
+  markSet(res, nx) {
+    res.setI = this.setI; res.sets = this.sets;
+    if (nx.rw > 3) { res.setEnd = true; res.final = this.S.sc.slice(); res.champ = this.S.sc.indexOf(Math.max(...this.S.sc)); res.lastSet = !!(this.sets && this.setI >= this.sets) }
+  }
+
   async run() {
-    try { for (; ;) await this.round() }
+    try { for (; ;) { await this.round(); if (this.done) break } }
     catch (e) { if (!(e instanceof Aborted)) throw e }
   }
 
   async round() {
     const S = this.S;
-    if (S.rw > 3) { S.rw = 0; S.hi = 0; S.dealer = 0; S.run = 0; S.sc = [0, 0, 0, 0] }
+    if (this.done) return;
+    if (S.rw > 3) { this.setI++; S.rw = 0; S.hi = 0; S.dealer = 0; S.run = 0; S.sc = [0, 0, 0, 0] }
+    if (this.quick) { // 測試用：不發牌、不打牌，直接下家自摸過莊，16 手＝1 將
+      const w = (S.dealer + 1) % 4, nx = this.nextDeal(w);
+      this.hands++; S.phase = 'end'; S.rv = 1; S.cur = -1;
+      S.res = { w, how: '自摸', from: -1, tai: 0, list: [], items: [{ n: '屁胡', t: 0 }], total: 0, dealerTai: 0, delta: [0, 0, 0, 0], setEnd: false, lastSet: false, winTile: -1 };
+      this.markSet(S.res, nx); this.msg(`${S.names[w]} 自摸！`);
+      this.ev({ k: 'win', seat: w, how: '自摸' });
+      await Promise.all([0, 1, 2, 3].map(s => this.ask(s, { t: 'next' })));
+      Object.assign(S, nx); if (S.res.lastSet) this.done = true; return
+    }
     const deck = [...Array(144).keys()];
     for (let i = 143; i > 0; i--) { const j = this.rng() * (i + 1) | 0;[deck[i], deck[j]] = [deck[j], deck[i]] }
     for (let s = 0; s < 4; s++) { S.h[s] = deck.splice(0, s === S.dealer ? 17 : 16); S.m[s] = []; S.d[s] = [] }
@@ -391,21 +415,22 @@ class Game {
       res.total = res.tai + (res.dealerTai || 0)
     }
     // 換莊／圈數先算好，等大家按「下一局」後才套用，結算畫面才會顯示本局的門風與莊家
-    const nx = { run: S.run, dealer: S.dealer, hi: S.hi, rw: S.rw };
-    if (w == null || w === D) nx.run++; else { nx.run = 0; nx.dealer = (D + 1) % 4; if (++nx.hi > 3) { nx.hi = 0; nx.rw++ } }
-    if (nx.rw > 3) { res.setEnd = true; res.final = S.sc.slice(); res.champ = S.sc.indexOf(Math.max(...S.sc)) }
+    const nx = this.nextDeal(w);
+    this.markSet(res, nx);
     S.res = res; S.phase = 'end';
     this.ev({ k: w != null ? 'win' : 'drawgame', seat: w ?? -1, how: res.how });
     this.msg(w != null ? `${S.names[w]} ${how}！` : '流局');
     await this.sleep(600);
     await Promise.all([0, 1, 2, 3].map(s => this.ask(s, { t: 'next' })));
-    Object.assign(S, nx)
+    Object.assign(S, nx);
+    if (res.lastSet) this.done = true
   }
 
   view(seat) {
     const S = this.S, me = seat >= 0 && seat < 4;
     return {
       phase: S.phase, msg: S.msg, wall: S.wall.length, dealer: S.dealer, rw: Math.min(S.rw, 3), hi: S.hi, run: S.run, cur: S.cur,
+      setI: this.setI, sets: this.sets,
       lastD: S.lastD, lastId: S.lastId, sc: S.sc, tn: S.tn, lk: S.lk, sel: S.sel, xinfo: S.xinfo, chi: this.chi,
       seats: [0, 1, 2, 3].map(s => ({
         n: S.h[s].length,

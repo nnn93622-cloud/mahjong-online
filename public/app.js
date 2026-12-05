@@ -49,7 +49,7 @@ const INV = (() => { const q = new URLSearchParams(location.search); return (q.g
 let invTried = false;
 let ws = null, token = LS.get('mj2_token'), retry = 0, pending = null, wakeT = 0, everOpen = false;
 let me = { name: LS.get('mj2_name') || '', av: +(LS.get('mj2_av') || (Math.random() * 8 | 0)) };
-let R = null, G = null, screen = 'lobby';
+let R = null, G = null, STAND = null, screen = 'lobby';
 let ui = { pid: -1, sel: new Set(), up: -1, ting: false, chi: false, answered: -1, deadline: 0, prevDisc: [0, 0, 0, 0], prevHand: null, got: new Set(), winFxUntil: 0, lastPhase: '' };
 
 function send(o) { if (ws && ws.readyState === 1) ws.send(JSON.stringify(o)); else pending = o }
@@ -87,12 +87,13 @@ function onMsg(m) {
     renderAcct(); if (screen === 'lobby') initLobby()
   }
   else if (m.k === 'acctErr') { const e = $('#authErr'); if (e) e.textContent = m.m; else toast(m.m); if (m.retry && $('#social')) send({ k: 'authnonce' }) }
-  else if (m.k === 'wallet') { W = { ...W, ...m, _at: Date.now() }; if (m.topped) toast(`🌙 每晚 12 點自動補足：${fmt(m.topped.before)} → ${fmt(m.topped.after)} 幣`, 4500); renderWallet() }
+  else if (m.k === 'wallet') { W = { ...W, ...m, _at: Date.now() }; if (m.topped) toast(`🌙 每晚 12 點自動補足：${fmt(m.topped.before)} → ${fmt(m.topped.after)} 幣`, 4500); renderWallet(); if (INV && $('#invMeta')) peekInvite(INV) }
   else if (m.k === 'toast') toast(m.m, 4000)
   else if (m.k === 'profErr') { const e = $('#pErr'); if (e) { e.textContent = m.m; e.className = 'err' } else toast(m.m) }
   else if (m.k === 'profOk') { const e = $('#pErr'); if (e) { e.textContent = '✓ 已更新為「' + m.name + '」'; e.className = 'ok' } const w = $('#pShow'); if (w) w.textContent = m.name; me.name = m.name }
   else if (m.k === 'authnonce') { OA.nonce = m.nonce; OA.cfg = m.oauth; socialSetup() }
   else if (m.k === 'broke') toast(m.m, 6000)
+  else if (m.k === 'standings') { STAND = m; renderStandings() }
   else if (m.k === 'restart') toast(m.m || '伺服器重新啟動中…', 0)
 }
 function show(s) { screen = s;['lobby', 'wait', 'game'].forEach(x => $('#' + x).classList.toggle('hide', x !== s)); if (s === 'game') layout(); if (s !== 'game') { $('#ovl').classList.add('hide'); ui = { ...ui, pid: -1, prevDisc: [0, 0, 0, 0], prevHand: null } } }
@@ -106,11 +107,19 @@ function initLobby() {
   $('#avs').innerHTML = [...Array(12).keys()].map(i => `<img src="${avImg(i)}" data-av="${i}" class="${i === me.av ? 'on' : ''}" alt="">`).join('');
   $('#avs').onclick = e => { const i = e.target.dataset.av; if (i == null) return; me.av = +i; LS.set('mj2_av', i); SND.init(); SND.click(); initLobby() };
   if (INV && !$('#code').value) $('#code').value = INV;
-  const iv = $('#invite'); iv.classList.toggle('hide', !INV || !location.search); if (INV) iv.innerHTML = `🀄 好友邀請你加入房間 <b>${esc(INV)}</b>${me.name || acct ? '' : '<br><small>輸入暱稱（或登入）後按「加入」</small>'}`;
+  const iv = $('#invite'); iv.classList.toggle('hide', !INV || !location.search); if (INV) { iv.innerHTML = `🀄 好友邀請你加入房間 <b>${esc(INV)}</b><span id="invMeta"></span>${me.name || acct ? '' : '<br><small>輸入暱稱（或登入）後按「加入」</small>'}`; peekInvite(INV) }
   const locked = !!acct; $('#nick').disabled = locked; if (locked) $('#nick').value = acct.name; $('#nickL').textContent = locked ? '暱稱（帳號名稱）' : '暱稱';
   renderAcct(); renderWallet();
 }
 function clearInv() { try { history.replaceState(null, '', location.pathname) } catch (e) { } $('#invite').classList.add('hide') }
+async function peekInvite(code) {
+  try {
+    const j = await (await fetch('/api/room/' + code, { cache: 'no-store' })).json();
+    const e = $('#invMeta'); if (!e || !j || !j.tier) return;
+    const t = j.tier, short = W.coins != null && W.coins < t.min, need = short ? t.min - W.coins : 0;
+    e.innerHTML = `<br><small>${fmt(t.base)} 底／${fmt(t.tai)} 台 · ${j.sets} 將 · ${fmt(t.min)} 幣起${short ? ` · <b>差 ${fmt(need)} 幣</b>` : ''}</small>`
+  } catch (e) { }
+}
 // ===== 帳號 =====
 const pct = (a, b) => b ? Math.round(a / b * 100) + '%' : '-';
 function renderAcct() {
@@ -212,7 +221,24 @@ document.addEventListener('click', e => {
 document.addEventListener('click', e => { const b = e.target.closest('#lbTabs button'); if (!b) return; const t = document.getElementById(b.dataset.go); if (t) t.scrollIntoView({ behavior: 'smooth', block: 'start' }); document.querySelectorAll('#lbTabs button').forEach(x => x.classList.toggle('on', x === b)) });
 document.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target && e.target.id === 'aPw') $('#bLogin').click() });
 function getNick() { if (acct) { me.name = acct.name; return me.name } const n = $('#nick').value.trim().slice(0, 8); if (!n) { $('#lerr').textContent = '請先輸入暱稱'; $('#nick').focus(); return null } me.name = n; LS.set('mj2_name', n); return n }
-$('#bCreate').onclick = () => { SND.init(); SND.click(); if (!getNick()) return; $('#lerr').textContent = ''; send({ k: 'create', name: me.name, av: me.av }) };
+function createDlg() {
+  const tiers = W.tiers || [], bal = W.coins, pick = { t: 1, sets: 1 };
+  const row = () => {
+    const t = tiers.find(x => x.id === pick.t) || tiers[0]; if (!t) return;
+    const short = bal == null || bal < t.min, need = t ? Math.max(0, t.min - (bal || 0)) : 0;
+    $('#crTiers').innerHTML = tiers.map(x => `<button type="button" class="cr-t ${x.id === pick.t ? 'on' : ''}${bal != null && bal < x.min ? ' lock' : ''}" data-t="${x.id}"><b>${fmt(x.base)}/${fmt(x.tai)}</b><small>${esc(x.name)} · ${fmt(x.min)} 幣起${bal != null && bal < x.min ? ` · 差 ${fmt(x.min - bal)} 幣` : ''}</small></button>`).join('');
+    $('#crSets').innerHTML = [1, 2, 3].map(n => `<button type="button" class="cr-s ${n === pick.sets ? 'on' : ''}" data-s="${n}">${n} 將</button>`).join('') + `<small class="cr-note">${pick.sets} 將＝${pick.sets * 4} 個風圈（東南西北）</small>`;
+    $('#crNeed').innerHTML = bal == null ? '遊戲幣讀取中…' : short ? `這檔要 ${fmt(t.min)} 幣才能開房，你還差 <b>${fmt(need)}</b> 幣` : `你有 ${fmt(bal)} 幣，可以開這檔`;
+    $('#crNeed').className = 'err ' + (short || bal == null ? '' : 'ok');
+    const go = $('#bCreateGo'); if (go) go.disabled = short || bal == null
+  };
+  openDlg('create', `<h3>開私人房</h3><label>底／台（與場館相同）</label><div id="crTiers" class="cr-list"></div><label>打幾將（最少 1 將）</label><div id="crSets" class="cr-sets"></div><div id="crNeed" class="err"></div><div class="row c"><button class="btn gold" id="bCreateGo">建立房間</button><button class="btn ghost" data-x="close">取消</button></div>`);
+  row();
+  $('#crTiers').onclick = e => { const b = e.target.closest('[data-t]'); if (!b) return; pick.t = +b.dataset.t; SND.click(); row() };
+  $('#crSets').onclick = e => { const b = e.target.closest('[data-s]'); if (!b) return; pick.sets = +b.dataset.s; SND.click(); row() };
+  $('#bCreateGo').onclick = () => { if (!getNick()) return; const t = tiers.find(x => x.id === pick.t); if (!t) return; $('#lerr').textContent = ''; closeDlg(); send({ k: 'create', name: me.name, av: me.av, tier: t.id, sets: pick.sets }) }
+}
+$('#bCreate').onclick = () => { SND.init(); SND.click(); if (!getNick()) return; createDlg() };
 $('#bJoin').onclick = () => { SND.init(); SND.click(); if (!getNick()) return; const c = $('#code').value.trim(); if (!/^\d{4,6}$/.test(c)) { $('#lerr').textContent = '請輸入4位數房號'; return } invTried = true; $('#lerr').textContent = ''; send({ k: 'join', code: c, name: me.name, av: me.av }) };
 $('#code').onkeydown = e => { if (e.key === 'Enter') $('#bJoin').click() };
 
@@ -220,21 +246,23 @@ $('#code').onkeydown = e => { if (e.key === 'Enter') $('#bJoin').click() };
 function shareUrl() { return location.origin + '/?room=' + R.code }
 function renderWait() {
   if (!R) return;
-  const T = R.tier; $('#wait').classList.toggle('tier', !!T);
-  $('#rcode').textContent = T ? '公開桌' : R.code; $('#rmPill').innerHTML = T ? `<b>${esc(T.name)}</b><span>${fmt(T.base)} / ${fmt(T.tai)}　${fmt(T.min)} 幣起</span>` : `<b>好友房</b><span>台灣16張 · 三階段換牌</span>`;
-  $('#wAuto').classList.toggle('hide', !T); if (T) { waitAuto = Date.now() + R.auto; tickAuto() }
+  const T = R.tier, pub = T && !R.priv; $('#wait').classList.toggle('tier', !!pub);
+  $('#rcode').textContent = pub ? '公開桌' : R.code;
+  $('#rmPill').innerHTML = T ? `<b>${esc(R.priv ? '好友房' : T.name)}</b><span>${fmt(T.base)} / ${fmt(T.tai)}　${R.priv ? (R.sets || 1) + ' 將　' : ''}${fmt(T.min)} 幣起</span>` : `<b>好友房</b><span>台灣16張 · 三階段換牌</span>`;
+  $('#wAuto').classList.toggle('hide', !pub); if (pub) { waitAuto = Date.now() + R.auto; tickAuto() }
   $('#seats').innerHTML = R.seats.map((x, i) => x ? `<div class="seat full"><img src="${avImg(x.av)}" alt=""><b>${esc(x.name)}</b>${x.acct ? '<span class="tag" style="background:#9ccc65">會員</span>' : ''}${x.host ? '<span class="tag">房主</span>' : ''}${x.you ? '<span class="tag" style="background:#4fc3f7">你</span>' : ''}${!x.on ? '<span class="tag off">離線</span>' : ''}</div>` : `<div class="seat"><div class="ph">🤖</div><span>等待加入…</span><small style="opacity:.6">開始後由電腦補位</small></div>`).join('');
-  $('#optChi').checked = R.chi; $('#optChi').disabled = !R.host; $('#optChiL').classList.toggle('hide', !!T);
-  $('#optFill').checked = R.fill; $('#optFill').disabled = !R.host; $('#optFillL').classList.toggle('hide', !!T);
+  $('#optChi').checked = R.chi; $('#optChi').disabled = !R.host; $('#optChiL').classList.toggle('hide', !!pub);
+  $('#optFill').checked = R.fill; $('#optFill').disabled = !R.host; $('#optFillL').classList.toggle('hide', !!pub);
   $('#turnNote').textContent = `⏱ 真人 ≥ 2 位時每步限時 ${Math.round((R.turnMs || 15000) / 1000)} 秒（只有 1 位真人、其餘是電腦則不限時）`;
   $('#bStart').classList.toggle('hide', !R.host);
-  const n = R.seats.filter(Boolean).length, hum = R.seats.filter(x => x && !x.ai).length, wait = !T && !R.fill && hum < 4;
-  $('#bStart').disabled = wait;
-  $('#bStart').textContent = T ? '不等了・直接開打' : R.fill ? '開始遊戲（空位由電腦補上）' : wait ? `等待真人到齊（${hum}/4）` : '開始遊戲（4 位真人）';
-  $('#wmsg').textContent = T ? `目前 ${n}/4 位玩家，時間到空位由電腦補上` : R.host ? (R.fill ? `目前 ${n}/4 位玩家，按開始後空位由電腦補上` : `電腦補位已關閉：要 4 位真人到齊才能開始（${hum}/4）`) : `等待房主開始…（目前 ${n}/4 位玩家，${R.fill ? '空位由電腦補上' : '需 4 位真人'}）`;
+  const n = R.seats.filter(Boolean).length, hum = R.seats.filter(x => x && !x.ai).length, wait = R.priv && !R.fill && hum < 4;
+  const short = T && W.coins != null && W.coins < T.min;
+  $('#bStart').disabled = wait || (R.host && short);
+  $('#bStart').textContent = pub ? '不等了・直接開打' : short ? `差 ${fmt(T.min - W.coins)} 幣，無法開始` : R.fill ? '開始遊戲（空位由電腦補上）' : wait ? `等待真人到齊（${hum}/4）` : '開始遊戲（4 位真人）';
+  $('#wmsg').textContent = pub ? `目前 ${n}/4 位玩家，時間到空位由電腦補上` : R.host ? (short ? `這檔要 ${fmt(T.min)} 幣才能開打，你還差 ${fmt(T.min - W.coins)} 幣` : R.fill ? `目前 ${n}/4 位玩家，按開始後空位由電腦補上` : `電腦補位已關閉：要 4 位真人到齊才能開始（${hum}/4）`) : `等待房主開始…（目前 ${n}/4 位玩家，${R.fill ? '空位由電腦補上' : '需 4 位真人'}）`;
 }
 let waitAuto = 0;
-function tickAuto() { const e = $('#wAutoN'); if (!e || !R || !R.tier || R.started) return; e.textContent = Math.max(0, Math.ceil((waitAuto - Date.now()) / 1000)) }
+function tickAuto() { const e = $('#wAutoN'); if (!e || !R || !R.tier || R.priv || R.started) return; e.textContent = Math.max(0, Math.ceil((waitAuto - Date.now()) / 1000)) }
 setInterval(tickAuto, 500);
 $('#optChi').onchange = () => send({ k: 'opt', chi: $('#optChi').checked });
 $('#optFill').onchange = () => send({ k: 'opt', fill: $('#optFill').checked });
@@ -284,9 +312,10 @@ function render() {
   if (p && p.pid !== ui.pid) { ui.pid = p.pid; ui.sel = new Set(); ui.up = -1; ui.ting = false; ui.chi = false; ui.deadline = Date.now() + p.left; if (p.req.t !== 'next') SND.turn() }
   if (!p) ui.pid = -1;
   const myP = p && ui.answered !== p.pid ? p : null;
-  $('#hRound').textContent = `${WN[g.rw]}風${WN[g.hi]}局`;
+  const sets = g.sets || (R && R.priv ? R.sets : 0), setI = g.setI || (R && R.setI) || 1;
+  $('#hRound').textContent = sets ? `${WN[g.rw]}風圈 · 第 ${setI} 將 / 共 ${sets} 將` : `${WN[g.rw]}風${WN[g.hi]}局`;
   $('#hInfo').textContent = `莊：${G.names[g.dealer]}${g.run ? ' 連' + g.run : ''}`;
-  $('#hCode').textContent = G.tier ? G.tier.name + '・' + fmt(G.tier.base) + ' / ' + fmt(G.tier.tai) : R ? '房號 ' + R.code : '';
+  $('#hCode').textContent = G.tier ? (R && R.priv ? '房號 ' + R.code + '・' : '') + (G.tier.name ? G.tier.name + '・' : '') + fmt(G.tier.base) + ' / ' + fmt(G.tier.tai) : R ? '房號 ' + R.code : '';
   if (G.tier && W.coins != null) $('#hCoin').textContent = '🪙 ' + fmt(W.coins); else $('#hCoin').textContent = '';
   for (let r = 1; r < 4; r++) $('#o' + r).innerHTML = oppHTML(seatAt(r));
   for (let r = 0; r < 4; r++) {
@@ -458,8 +487,10 @@ function renderSettle() {
     }
   }
   h += `<details><summary style="font-size:13px">查看各家手牌</summary><div class="ohands">${[0, 1, 2, 3].filter(s => s !== r.w).map(s => `<div><b style="width:70px">${esc(G.names[s])}</b>${(g.seats[s].hand || []).map(id => tile(id)).join('')}</div>`).join('')}</div></details>`;
-  if (r.setEnd) h += `<div style="text-align:center;font-size:18px;color:var(--gold)">🏁 一將結束！冠軍：${esc(G.names[r.champ])}</div>`;
-  h += canNext ? `<button class="btn gold big" data-a="next">下一局 <span id="ncd"></span></button>` : `<div style="text-align:center;opacity:.8">等待其他玩家…</div>`;
+  if (r.setEnd && r.lastSet) h += `<div style="text-align:center;font-size:18px;color:var(--gold)">🏁 本場結束，查看總成績</div>`;
+  else if (r.setEnd) h += `<div style="text-align:center;font-size:18px;color:var(--gold)">🏁 第 ${r.setI || 1} 將結束！冠軍：${esc(G.names[r.champ])}</div>`;
+  const nxt = r.lastSet ? '查看總成績' : r.setEnd ? '下一將' : '下一局';
+  h += canNext ? `<button class="btn gold big" data-a="next">${nxt} <span id="ncd"></span></button>` : `<div style="text-align:center;opacity:.8">等待其他玩家…</div>`;
   h += `</div>`;
   o.innerHTML = h; o.classList.remove('hide');
   if (ui.settleAnim) {
@@ -478,5 +509,18 @@ $('#mResume').onclick = () => $('#menu').classList.add('hide');
 $('#mRules').onclick = () => { $('#menu').classList.add('hide'); alert($('.rules p').textContent) };
 $('#mLeave').onclick = () => { if (confirm('確定離開牌局？你的位置會由電腦接手。')) { $('#menu').classList.add('hide'); send({ k: 'leave' }) } };
 document.addEventListener('pointerdown', () => SND.init(), { once: true });
+
+function renderStandings() {
+  const m = STAND, box = $('#stand'); if (!m || !box) return;
+  const rows = (m.rows || []).slice().sort((a, b) => a.rank - b.rank || b.d - a.d);
+  const T = m.tier, title = m.early ? '本場提早結束' : '本場總成績';
+  let h = `<div class="card stand"><h3>${title}</h3>`;
+  if (T) h += `<p class="st-sub">${esc(T.name || '好友房')} · ${fmt(T.base)} / ${fmt(T.tai)} · ${m.sets || 1} 將 · 共 ${m.hands || 0} 局${m.early ? '（有人餘額見底）' : ''}</p>`;
+  h += `<ol class="st-list">${rows.map(x => `<li class="st-row r${x.rank}${x.ai ? ' ai' : ''}"><span class="rk">${x.rank}</span><img src="${avImg(x.av)}" alt=""><b>${esc(x.name)}${x.ai ? '<small>電腦</small>' : ''}${x.bust ? '<small>破產</small>' : ''}</b><span class="d ${x.d > 0 ? 'p' : x.d < 0 ? 'n' : ''}">${x.d > 0 ? '+' : ''}${fmt(x.d)}</span></li>`).join('')}</ol>`;
+  h += `<button class="btn gold big" id="bStandOk">回到房間</button></div>`;
+  box.innerHTML = h; box.classList.remove('hide');
+  const go = () => { STAND = null; box.classList.add('hide'); box.innerHTML = ''; if (R && !R.started) { show('wait'); renderWait() } else if (!R) show('lobby') };
+  $('#bStandOk').onclick = go
+}
 
 initLobby(); connect();

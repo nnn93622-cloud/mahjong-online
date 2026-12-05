@@ -6,7 +6,7 @@
   "main": "server.js",
   "scripts": {
     "start": "node server.js",
-    "test": "node tests/unit-tai.js && node tests/unit-ai.js && node tests/unit-coins.js && node tests/e2e-tiers.js && node tests/unit-oauth.js && node tests/e2e-oauth.js && node tests/unit-v9.js && node tests/e2e-turn.js && node tests/seeded-compare.js",
+    "test": "node tests/unit-tai.js && node tests/unit-ai.js && node tests/unit-coins.js && node tests/e2e-tiers.js && node tests/unit-oauth.js && node tests/e2e-oauth.js && node tests/unit-v9.js && node tests/e2e-turn.js && node tests/unit-sets.js && node tests/e2e-priv.js && node tests/seeded-compare.js",
     "sim": "node tests/sim.js 5000",
     "duel": "node tests/duel.js 200"
   },
