@@ -9,6 +9,6 @@ const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': 
 const pct = (a, b) => b ? Math.round(a / b * 100) + '%' : '-';
 fetch('/api/leaderboard', { cache: 'no-store' }).then(r => r.json()).then(j => {
   const t = j.top || []; document.getElementById('lbBody').innerHTML = !t.length ? '還沒有紀錄' :
-    `<table><tr><th>#</th><th>玩家</th><th>積分</th><th>局</th><th>胡</th><th>自摸</th><th>放槍</th><th>台</th></tr>${t.map((u, i) => `<tr><td>${i + 1}</td><td><img src="assets/avatars/a${(u.av | 0) % 12}.svg" alt="">${esc(u.name)}</td><td>${u.score > 0 ? '+' : ''}${u.score}</td><td>${u.games}</td><td>${u.wins}<small>${pct(u.wins, u.games)}</small></td><td>${u.zimo}</td><td>${u.dealIns}</td><td>${u.tai}</td></tr>`).join('')}</table>`
+    `<table><tr><th>#</th><th>玩家</th><th>積分</th><th>局</th><th>胡</th><th>自摸</th><th>放槍</th><th>台</th><th>幣</th></tr>${t.map((u, i) => `<tr><td>${i + 1}</td><td><img src="assets/avatars/a${(u.av | 0) % 12}.svg" alt="">${esc(u.name)}</td><td>${u.score > 0 ? '+' : ''}${u.score}</td><td>${u.games}</td><td>${u.wins}<small>${pct(u.wins, u.games)}</small></td><td>${u.zimo}</td><td>${u.dealIns}</td><td>${u.tai}</td><td>${u.coins != null ? Number(u.coins).toLocaleString('en-US') : '-'}</td></tr>`).join('')}</table>`
 }).catch(() => document.getElementById('lbBody').textContent = '讀取失敗');
 </script></body></html>
