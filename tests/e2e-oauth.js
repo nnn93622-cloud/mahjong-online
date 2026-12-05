@@ -52,6 +52,13 @@ function client(gid) {
     const c2 = client('60'.repeat(16)); await c2.hello(); c2.send({ k: 'authnonce' }); const nn = (await c2.wait('authnonce')).nonce;
     c2.send({ k: 'oauth', provider: 'google', token: sign(claims(nn)), nonce: nn }); const a = await c2.wait('acct', 6000, 0, x => x.user); assert.strictEqual(a.user.name, uid); assert.strictEqual(c2.msgs.some(m => m.k === 'toast'), false); c2.ws.close() });
   await ok('Google 登入後可正常進場館（走原本的 5000 幣規則）', async () => { const n = c.msgs.length; c.send({ k: 'play', tier: 2, name: 'x', av: 1 }); const r = await c.wait('room', 4000, n); assert.strictEqual(r.room.tier.id, 2) });
+  await ok('ws 改名：登入後可改，訪客不行；非法名稱被擋；改完 acct 帶新名稱並寫入檔案', async () => {
+    let n = c.msgs.length; c.send({ k: 'setname', name: '  新 名字  ' }); const o = await c.wait('profOk', 4000, n); assert.strictEqual(o.name, '新 名字');
+    const a = await c.wait('acct', 4000, n, x => x.user && x.user.name === '新 名字'); assert(a);
+    n = c.msgs.length; c.send({ k: 'setname', name: '   ' }); assert(/空白/.test((await c.wait('profErr', 4000, n)).m));
+    n = c.msgs.length; c.send({ k: 'setname', name: 'fuck' }); assert(/不適當/.test((await c.wait('profErr', 4000, n)).m));
+    const gst = client('70'.repeat(16)); await gst.hello(); gst.send({ k: 'setname', name: '偷改' }); assert(/登入/.test((await gst.wait('profErr')).m)); gst.ws.close();
+    await new Promise(r => setTimeout(r, 600)); assert(Object.values(JSON.parse(fs.readFileSync(path.join(dir, 'accounts.json'), 'utf8')).users).some(u => u.display === '新 名字')) });
   c.ws.close(); srv.kill();
   console.log(`e2e oauth/daily: ${pass} passed, ${fail} failed`); process.exit(fail ? 1 : 0)
 })().catch(e => { console.log('FAIL', e.message); process.exit(1) });

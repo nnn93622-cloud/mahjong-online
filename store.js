@@ -8,6 +8,11 @@ const sha = s => crypto.createHash('sha256').update(s).digest('hex');
 const COINS = require('./coins');
 const STAT0 = () => ({ games: 0, wins: 0, zimo: 0, dealIns: 0, tai: 0, score: 0 });
 const cleanName = s => String(s || '').replace(/[\u0000-\u001f<>&"'`\\\s]/g, '').slice(0, 10);
+// 顯示名稱（牌桌／結算／排行榜）：去掉控制字元與會破壞 HTML 的符號，空白收成一個、去頭尾，最多 12 個字（以字元計）；可重複
+const BAD_WORDS = ['幹你娘', '幹您娘', '幹林', '操你', '肏', '他媽的', '他媽', '你媽', '雞掰', '機掰', '雞巴', '靠北', '靠腰', '婊子', '王八蛋', 'fuck', 'shit', 'bitch', 'nigger', 'nigga', 'cunt', 'asshole', 'dick', 'pussy', 'porn'];
+const cleanDisplay = s => Array.from(String(s == null ? '' : s).replace(/[\u0000-\u001f\u007f<>&"'`\\]/g, ' ').replace(/\s+/g, ' ').trim()).slice(0, 12).join('').trim();
+const badName = n => { const t = String(n).toLowerCase().replace(/[\s._\-*+~!@#$%^()=\[\]{}|:;,/?0-9]/g, ''); return BAD_WORDS.some(w => t.includes(w)) };
+const DEFAULT_NAME = () => '玩家' + (1000 + crypto.randomInt(9000));
 
 function pub(u) { return { name: u.display, av: u.av, games: u.games, wins: u.wins, zimo: u.zimo, dealIns: u.dealIns, tai: u.tai, score: u.score, coins: u.coins ?? COINS.ACCT_START } }
 const validGid = g => typeof g === 'string' && /^[a-f0-9]{16,40}$/.test(g);
@@ -31,6 +36,7 @@ class FileStore {
   async add(id, s) { const u = this.d.users[id]; if (!u) return; for (const k in s) u[k] += s[k]; this.save() }
   async top(n) { return Object.values(this.d.users).filter(u => u.games > 0).sort((a, b) => b.score - a.score || b.wins - a.wins).slice(0, n) }
   async setAv(id, av) { const u = this.d.users[id]; if (u) { u.av = av; this.save() } }
+  async setDisplay(id, v) { const u = this.d.users[id]; if (u) { u.display = v; this.save() } }
   // ---- 遊戲幣：ref = {uid} 或 {gid}；回傳 {coins, bonusAt} ----
   rec(ref) { if (ref.uid) { const u = this.d.users[ref.uid]; return u ? { get c() { return u.coins }, set c(v) { u.coins = v }, get d() { return u.refillDay || '' }, set d(v) { u.refillDay = v } } : null }
     let g = this.d.guests[ref.gid]; if (!g) g = this.d.guests[ref.gid] = { coins: COINS.GUEST_START, refillDay: '', at: Date.now() };
@@ -75,6 +81,7 @@ class PgStore {
   async add(id, s) { await this.q('UPDATE mj_users SET games=games+$2, wins=wins+$3, zimo=zimo+$4, deal_ins=deal_ins+$5, tai=tai+$6, score=score+$7 WHERE id=$1', [id, s.games, s.wins, s.zimo, s.dealIns, s.tai, s.score]) }
   async top(n) { return (await this.q('SELECT * FROM mj_users WHERE games>0 ORDER BY score DESC, wins DESC LIMIT $1', [n])).rows.map(r => this.row(r)) }
   async setAv(id, av) { await this.q('UPDATE mj_users SET av=$2 WHERE id=$1', [id, av]) }
+  async setDisplay(id, v) { await this.q('UPDATE mj_users SET display=$2 WHERE id=$1', [id, v]) }
   // ---- 遊戲幣（樂觀鎖：UPDATE ... WHERE coins=舊值，失敗就重試）----
   async getCoins(ref) {
     if (ref.uid) { const r = (await this.q('SELECT coins, refill_day FROM mj_users WHERE id=$1', [ref.uid])).rows[0]; return r ? { coins: r.coins, day: r.refill_day || '' } : null }
@@ -145,6 +152,14 @@ class Accounts {
   async addResult(id, s) { return this.db.add(id, { ...STAT0(), ...s }) }
   async top(n = 50) { return (await this.db.top(n)).map(pub) }
   async setAv(id, av) { return this.db.setAv(id, Math.abs(av | 0) % 12) }
+  // 每位註冊玩家（帳密／Google／Apple）都能改顯示名稱；只改顯示，不影響登入帳號與第三方綁定。回傳更新後的使用者
+  async setDisplay(id, name) {
+    if (typeof name !== 'string') throw new Error('名稱格式不正確');
+    const d = cleanDisplay(name); if (!d) throw new Error('名稱不可空白');
+    if (badName(d)) throw new Error('名稱含有不適當的字詞，請換一個');
+    if (!(await this.db.byId(id))) throw new Error('找不到帳號');
+    await this.db.setDisplay(id, d); return this.db.byId(id)
+  }
   // ---- 遊戲幣（虛擬點數）----
   ref(x) { return x && x.uid ? { uid: x.uid } : x && validGid(x.gid) ? { gid: x.gid } : null }
   async coins(x) { const r = this.ref(x); if (!r) return null; const w = await this.db.getCoins(r); return w ? w.coins : null }
@@ -165,8 +180,9 @@ class Accounts {
     if (id) u = await this.db.byId(id.uid);
     if (!u && mail) { const e = await this.db.identByEmail(mail); if (e) { u = await this.db.byId(e.uid); if (u) await this.db.identAdd(provider, pid, u.id, mail) } }
     if (!u) {
-      let base = cleanName(name) || cleanName((mail || '').split('@')[0]); if (base.length < 2) base = '玩家';
-      let display = base; for (let i = 0; i < 30; i++) { if (!(await this.db.getByName(display.toLowerCase()))) break; display = base.slice(0, 6) + String(1000 + crypto.randomInt(9000)) }
+      // 預設名稱：Google／Apple 提供的姓名（清理後，不夠格或不雅就用「玩家xxxx」）。不拿 email 前綴當名字，避免把信箱暴露在排行榜上
+      let base = cleanDisplay(name); if (!base || badName(base)) base = DEFAULT_NAME();
+      let display = base; for (let i = 0; i < 30; i++) { if (!(await this.db.getByName(display.toLowerCase()))) break; display = Array.from(base).slice(0, 8).join('') + String(1000 + crypto.randomInt(9000)) }
       const salt = crypto.randomBytes(16).toString('hex'), hash = (await hashPw(crypto.randomBytes(32).toString('hex'), salt)); // 隨機密碼：這種帳號只能用 Google／Apple 登入
       u = await this.db.create({ key: display.toLowerCase(), display, salt, hash, av: Math.abs(av | 0) % 12 }); isNew = true;
       await this.db.identAdd(provider, pid, u.id, mail)
@@ -175,4 +191,4 @@ class Accounts {
   }
   flush() { this.db.flush() }
 }
-module.exports = { Accounts, pub, cleanName, validGid };
+module.exports = { Accounts, pub, cleanName, cleanDisplay, badName, validGid };

@@ -58,10 +58,29 @@ const GID = 'google-client-id.apps.googleusercontent.com', AID = 'com.example.ma
       const r2 = await A.oauthLogin({ provider: 'apple', pid: 'a.222', email: null, emailVerified: false, name: '' }); assert.strictEqual(r2.user.id, first.user.id) });
     await ok(tag, 'email 未驗證 → 不串接（避免冒用別人的 email 接管帳號），另開新帳號、新人 5000 幣', async () => {
       const r = await A.oauthLogin({ provider: 'apple', pid: 'a.evil', email: 'amy@gmail.com', emailVerified: false, name: '小美' }); assert.notStrictEqual(r.user.id, first.user.id); assert.strictEqual(r.isNew, true); assert.notStrictEqual(r.user.display, '小美'); assert.strictEqual(await A.coins({ uid: r.user.id }), 5000) });
-    await ok(tag, '沒給姓名時用 email 前綴；名稱含特殊符號會被清掉；太短用「玩家」', async () => {
-      const r = await A.oauthLogin({ provider: 'google', pid: 'g-2', email: 'bob.lin@x.com', emailVerified: true, name: '' }); assert.strictEqual(r.user.display, 'bob.lin');
-      const r2 = await A.oauthLogin({ provider: 'google', pid: 'g-3', email: null, emailVerified: false, name: '<b>X</b>' }); assert(!/[<>]/.test(r2.user.display) && r2.user.display.length >= 2);
-      const r3 = await A.oauthLogin({ provider: 'google', pid: 'g-4', email: null, emailVerified: false, name: '' }); assert.strictEqual(r3.user.display, '玩家') });
+    await ok(tag, '沒給姓名時預設「玩家xxxx」（不拿 email 當名字）；特殊符號被清掉；不雅姓名改用預設', async () => {
+      const r = await A.oauthLogin({ provider: 'google', pid: 'g-2', email: 'bob.lin@x.com', emailVerified: true, name: '' }); assert(/^玩家\d{4}$/.test(r.user.display), r.user.display);
+      const r2 = await A.oauthLogin({ provider: 'google', pid: 'g-3', email: null, emailVerified: false, name: '<b>X</b>' }); assert(!/[<>]/.test(r2.user.display) && r2.user.display.length >= 1);
+      const r3 = await A.oauthLogin({ provider: 'apple', pid: 'a-9', email: null, emailVerified: false, name: 'FUCK you' }); assert(/^玩家\d{4}$/.test(r3.user.display), r3.user.display);
+      const r4 = await A.oauthLogin({ provider: 'google', pid: 'g-5', email: null, emailVerified: false, name: '一二三四五六七八九十甲乙丙丁' }); assert.strictEqual(Array.from(r4.user.display).length, 12) });
+    await ok(tag, '改顯示名稱：帳密／Google／Apple 玩家都可以；trim、1–12 字、可重複、登入不受影響', async () => {
+      const pw = await A.register('Namer1', 'secret12', 0), gg = (await A.oauthLogin({ provider: 'google', pid: 'g-ren', email: null, emailVerified: false, name: '舊名' })).user, ap = (await A.oauthLogin({ provider: 'apple', pid: 'a-ren', email: null, emailVerified: false, name: '' })).user;
+      let u = await A.setDisplay(pw.user.id, '  小明  同學 '); assert.strictEqual(u.display, '小明 同學');
+      u = await A.setDisplay(gg.id, 'A'); assert.strictEqual(u.display, 'A'); // 最短 1 字
+      u = await A.setDisplay(ap.id, 'A'); assert.strictEqual(u.display, 'A'); // 可以重複
+      u = await A.setDisplay(gg.id, '一二三四五六七八九十甲乙丙丁'); assert.strictEqual(Array.from(u.display).length, 12);
+      u = await A.setDisplay(ap.id, '<img src=x onerror=alert(1)>'); assert(!/[<>"'&]/.test(u.display) && u.display.length > 0, u.display);
+      assert.strictEqual((await A.byId(pw.user.id)).display, '小明 同學'); // 真的存進去了
+      assert.strictEqual((await A.login('Namer1', 'secret12')).user.id, pw.user.id); // 帳號密碼登入不受影響
+      assert.strictEqual((await A.oauthLogin({ provider: 'google', pid: 'g-ren', email: null, emailVerified: false, name: '又換了' })).user.display, Array.from('一二三四五六七八九十甲乙丙丁').slice(0, 12).join('')); // 再登入不會蓋掉自訂名稱
+      const top = await A.top(50); assert(Array.isArray(top)) });
+    await ok(tag, '改名驗證：空白、純空白、不是字串、不雅字詞（含大小寫／夾符號）都拒絕；排行榜顯示新名稱', async () => {
+      const u = (await A.register('Namer2', 'secret12', 0)).user;
+      for (const bad of ['', '   ', '\n\t', null, 123, undefined]) await assert.rejects(A.setDisplay(u.id, bad), /名稱/);
+      for (const bad of ['FuCk', 'f.u.c.k me', '幹你娘', '他 媽 的', 'SHIT123']) await assert.rejects(A.setDisplay(u.id, bad), /不適當/);
+      await assert.rejects(A.setDisplay(999999, 'ok'), /找不到/);
+      await A.addResult(u.id, { games: 1, wins: 1, score: 99 }); await A.setDisplay(u.id, '榜首');
+      const top = await A.top(50); assert(top.some(x => x.name === '榜首')) });
     await ok(tag, 'OAuth 帳號沒有可用密碼（不能用帳密登入）；既有帳密帳號不受影響', async () => {
       await assert.rejects(A.login('小美', ''), /帳號或密碼錯誤/); await assert.rejects(A.login('小美', 'password1'), /帳號或密碼錯誤/);
       const p = await A.register('Plain1', 'secret12', 0); assert.strictEqual((await A.login('Plain1', 'secret12')).user.id, p.user.id) });

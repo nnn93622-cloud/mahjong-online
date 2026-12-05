@@ -75,7 +75,7 @@ function onMsg(m) {
   } else if (m.k === 'room') {
     R = m.room; if (INV && R.code === INV) clearInv(); if (!R.started) { show('wait'); renderWait() } else if (!G) show('game');
   } else if (m.k === 'st') {
-    const first = !G; G = m; if (m.coin && m.coin.bal != null) { W.coins = m.coin.bal; renderWallet() } if (screen !== 'game') show('game');
+    const first = !G; G = m; ui.tmEnd = (m.tm || []).map(x => x ? Date.now() + x.left : 0); ui.tmLim = (m.tm || []).map(x => x ? x.limit : 0); if (m.prompt) ui.deadline = Date.now() + m.prompt.left; if (m.coin && m.coin.bal != null) { W.coins = m.coin.bal; renderWallet() } if (screen !== 'game') show('game');
     handleEvents(m.ev || [], first); render();
   } else if (m.k === 'err') { $('#lerr').textContent = m.m; toast(m.m); if (INV && /找不到房間|開始遊戲|已滿/.test(m.m)) clearInv() }
   else if (m.k === 'closed') { toast(m.m || '房間已關閉'); R = null; G = null; show('lobby') }
@@ -89,6 +89,8 @@ function onMsg(m) {
   else if (m.k === 'acctErr') { const e = $('#authErr'); if (e) e.textContent = m.m; else toast(m.m); if (m.retry && $('#social')) send({ k: 'authnonce' }) }
   else if (m.k === 'wallet') { W = { ...W, ...m, _at: Date.now() }; if (m.topped) toast(`🌙 每晚 12 點自動補足：${fmt(m.topped.before)} → ${fmt(m.topped.after)} 幣`, 4500); renderWallet() }
   else if (m.k === 'toast') toast(m.m, 4000)
+  else if (m.k === 'profErr') { const e = $('#pErr'); if (e) { e.textContent = m.m; e.className = 'err' } else toast(m.m) }
+  else if (m.k === 'profOk') { const e = $('#pErr'); if (e) { e.textContent = '✓ 已更新為「' + m.name + '」'; e.className = 'ok' } const w = $('#pShow'); if (w) w.textContent = m.name; me.name = m.name }
   else if (m.k === 'authnonce') { OA.nonce = m.nonce; OA.cfg = m.oauth; socialSetup() }
   else if (m.k === 'broke') toast(m.m, 6000)
   else if (m.k === 'restart') toast(m.m || '伺服器重新啟動中…', 0)
@@ -113,7 +115,7 @@ function clearInv() { try { history.replaceState(null, '', location.pathname) } 
 const pct = (a, b) => b ? Math.round(a / b * 100) + '%' : '-';
 function renderAcct() {
   const e = $('#acct'); if (!e) return;
-  if (acct) e.innerHTML = `<div class="ac-row"><img src="${avImg(acct.av)}" alt=""><div class="ac-n"><b>${esc(acct.name)}</b><small>${acct.games} 局・胡 ${acct.wins}（${pct(acct.wins, acct.games)}）・自摸 ${acct.zimo}・放槍 ${acct.dealIns}・累計 ${acct.tai} 台・積分 ${acct.score > 0 ? '+' : ''}${acct.score}</small></div><button class="btn ghost" id="bOut">登出</button></div>`;
+  if (acct) e.innerHTML = `<div class="ac-row"><img src="${avImg(acct.av)}" alt=""><div class="ac-n"><b>${esc(acct.name)}</b><small>${acct.games} 局・胡 ${acct.wins}（${pct(acct.wins, acct.games)}）・自摸 ${acct.zimo}・放槍 ${acct.dealIns}・累計 ${acct.tai} 台・積分 ${acct.score > 0 ? '+' : ''}${acct.score}</small></div><button class="btn ghost" id="bProfile" title="修改顯示名稱">✎ 姓名</button><button class="btn ghost" id="bOut">登出</button></div>`;
   else e.innerHTML = `<div class="ac-row guest"><span class="gt"><b>訪客玩家</b><small>註冊即得 5,000 幣</small></span><button class="btn green" id="bAuth">登入／註冊</button></div>`;
 }
 const VCOL = { 1: '#ffb347', 2: '#4fd1c5', 3: '#d9566b', 4: '#a78bfa' };
@@ -174,6 +176,14 @@ async function appleSignIn() {
   } catch (e) { if (e && e.error && !/popup_closed|user_cancelled/.test(e.error)) { const x = $('#authErr'); if (x) x.textContent = 'Apple 登入失敗，請再試一次' } send({ k: 'authnonce' }) }
 }
 function oauthSend(provider, token, name) { const x = $('#authErr'); if (x) x.textContent = '登入中…'; send({ k: 'oauth', provider, token, nonce: OA.nonce, name }) }
+function profileDlg() {
+  if (!acct) return;
+  openDlg('profile', `<h3>我的帳號</h3><div class="prof-av"><img src="${avImg(acct.av)}" alt=""><div><b id="pShow">${esc(acct.name)}</b><small>${acct.games} 局・胡 ${acct.wins}・積分 ${acct.score > 0 ? '+' : ''}${acct.score}</small></div></div>
+    <label for="pName">顯示名稱（1–12 字）</label><input id="pName" maxlength="12" autocomplete="nickname" value="${esc(acct.name)}">
+    <small style="opacity:.7">顯示在牌桌、結算畫面和排行榜上；可以隨時修改，不同玩家可以同名。不影響登入方式（帳號密碼、Google、Apple 都一樣）。</small>
+    <div id="pErr" class="err"></div><div class="row c"><button class="btn gold" id="bSaveName">儲存名稱</button><button class="btn ghost" data-x="close">關閉</button></div>`);
+  const i = $('#pName'); i.focus(); i.select(); i.onkeydown = e => { if (e.key === 'Enter') $('#bSaveName').click() }
+}
 function authDlg() {
   OA.nonce = null; OA.apple = null;
   openDlg('auth', `<h3>登入／註冊</h3><div id="social" class="social"><div class="soc-load">載入登入選項…</div></div><div class="or"><i></i><span>或用帳號密碼</span><i></i></div><label>帳號名稱（2–10 字）</label><input id="aName" maxlength="10" autocomplete="username" value="${esc(me.name)}"><label>密碼（至少 6 字）</label><input id="aPw" type="password" maxlength="64" autocomplete="current-password">
@@ -193,6 +203,8 @@ document.addEventListener('click', e => {
   const t = e.target.closest('button'); if (!t) return;
   if (t.dataset.x === 'close') return closeDlg();
   if (t.id === 'bAuth') { SND.init(); SND.click(); authDlg() }
+  else if (t.id === 'bProfile') { SND.init(); SND.click(); profileDlg() }
+  else if (t.id === 'bSaveName') { const v = $('#pName').value.trim(); if (!v) { $('#pErr').textContent = '名稱不可空白'; $('#pErr').className = 'err'; return } $('#pErr').textContent = '儲存中…'; $('#pErr').className = 'err'; send({ k: 'setname', name: v }) }
   else if (t.id === 'bOut') { send({ k: 'logout', atok }); atok = null; LS.set('mj2_atok', ''); acct = null; initLobby() }
   else if (t.id === 'bLb') { SND.init(); SND.click(); lbDlg() }
   else if (t.id === 'bLogin' || t.id === 'bReg') { const n = $('#aName').value.trim(), pw = $('#aPw').value; if (n.length < 2 || pw.length < 6) { $('#authErr').textContent = '名稱至少 2 字、密碼至少 6 字'; return } $('#authErr').textContent = '處理中…'; send({ k: t.id === 'bReg' ? 'register' : 'login', name: n, pw, av: me.av }) }
@@ -213,15 +225,19 @@ function renderWait() {
   $('#wAuto').classList.toggle('hide', !T); if (T) { waitAuto = Date.now() + R.auto; tickAuto() }
   $('#seats').innerHTML = R.seats.map((x, i) => x ? `<div class="seat full"><img src="${avImg(x.av)}" alt=""><b>${esc(x.name)}</b>${x.acct ? '<span class="tag" style="background:#9ccc65">會員</span>' : ''}${x.host ? '<span class="tag">房主</span>' : ''}${x.you ? '<span class="tag" style="background:#4fc3f7">你</span>' : ''}${!x.on ? '<span class="tag off">離線</span>' : ''}</div>` : `<div class="seat"><div class="ph">🤖</div><span>等待加入…</span><small style="opacity:.6">開始後由電腦補位</small></div>`).join('');
   $('#optChi').checked = R.chi; $('#optChi').disabled = !R.host; $('#optChiL').classList.toggle('hide', !!T);
+  $('#optFill').checked = R.fill; $('#optFill').disabled = !R.host; $('#optFillL').classList.toggle('hide', !!T);
+  $('#turnNote').textContent = `⏱ 真人 ≥ 2 位時每步限時 ${Math.round((R.turnMs || 15000) / 1000)} 秒（只有 1 位真人、其餘是電腦則不限時）`;
   $('#bStart').classList.toggle('hide', !R.host);
-  const n = R.seats.filter(Boolean).length;
-  $('#bStart').textContent = T ? '不等了・直接開打' : '開始遊戲（空位由電腦補上）';
-  $('#wmsg').textContent = T ? `目前 ${n}/4 位玩家，時間到空位由電腦補上` : R.host ? `目前 ${n}/4 位玩家，按開始後空位由電腦補上` : `等待房主開始…（目前 ${n}/4 位玩家）`;
+  const n = R.seats.filter(Boolean).length, hum = R.seats.filter(x => x && !x.ai).length, wait = !T && !R.fill && hum < 4;
+  $('#bStart').disabled = wait;
+  $('#bStart').textContent = T ? '不等了・直接開打' : R.fill ? '開始遊戲（空位由電腦補上）' : wait ? `等待真人到齊（${hum}/4）` : '開始遊戲（4 位真人）';
+  $('#wmsg').textContent = T ? `目前 ${n}/4 位玩家，時間到空位由電腦補上` : R.host ? (R.fill ? `目前 ${n}/4 位玩家，按開始後空位由電腦補上` : `電腦補位已關閉：要 4 位真人到齊才能開始（${hum}/4）`) : `等待房主開始…（目前 ${n}/4 位玩家，${R.fill ? '空位由電腦補上' : '需 4 位真人'}）`;
 }
 let waitAuto = 0;
 function tickAuto() { const e = $('#wAutoN'); if (!e || !R || !R.tier || R.started) return; e.textContent = Math.max(0, Math.ceil((waitAuto - Date.now()) / 1000)) }
 setInterval(tickAuto, 500);
 $('#optChi').onchange = () => send({ k: 'opt', chi: $('#optChi').checked });
+$('#optFill').onchange = () => send({ k: 'opt', fill: $('#optFill').checked });
 $('#bStart').onclick = () => { SND.init(); SND.click(); send({ k: 'start' }) };
 $('#bLeave').onclick = () => { send({ k: 'leave' }) };
 $('#bCopy').onclick = () => { copy(R.code); toast('已複製房號 ' + R.code) };
@@ -261,7 +277,7 @@ function oppHTML(s) {
   return `<div class="oh">${avHTML(s)}<div class="ni"><b>${esc(G.names[s])}${badges}</b><span class="pt">${g.sc[s] > 0 ? '+' : ''}${g.sc[s]}</span></div></div>
    <div class="obk">${backs}</div><div class="mlds">${flw(s)}${p.melds.map(m => `<span class="mld">${m.ids.map(id => tile(id)).join('')}</span>`).join('')}</div>`;
 }
-function avHTML(s) { const g = G.g; return `<div class="av ${g.cur === s ? 'turn' : ''}"><img src="${avImg(G.avs[s])}" alt=""><span class="wn">${WN[(s - g.dealer + 4) % 4]}</span>${g.dealer === s ? `<span class="dl">莊${g.run ? g.run : ''}</span>` : ''}${G.ai[s] && R && R.seats[s] && !R.seats[s].ai ? '<span class="offl">離線</span>' : ''}</div>` }
+function avHTML(s) { const g = G.g; return `<div class="av ${g.cur === s ? 'turn' : ''}" data-s="${s}"><i class="tbar"><b></b></i><span class="tnum"></span><img src="${avImg(G.avs[s])}" alt=""><span class="wn">${WN[(s - g.dealer + 4) % 4]}</span>${g.dealer === s ? `<span class="dl">莊${g.run ? g.run : ''}</span>` : ''}${G.ai[s] && R && R.seats[s] && !R.seats[s].ai ? '<span class="offl">離線</span>' : ''}</div>` }
 
 function render() {
   if (!G) return; const g = G.g, you = G.you, p = G.prompt;
@@ -284,6 +300,7 @@ function render() {
   // 我的資訊
   const mp = g.seats[you];
   $('#myinfo').innerHTML = `<div class="oh">${avHTML(you)}<div class="ni"><b>${esc(G.names[you])}（你）${g.lk[you] ? '<i class="bdg tg">聽</i>' : ''}</b><span class="pt">${g.sc[you] > 0 ? '+' : ''}${g.sc[you]}</span></div></div><div class="mlds">${flw(you)}${mp.melds.map(m => `<span class="mld">${m.ids.map(id => tile(id)).join('')}</span>`).join('')}</div>`;
+  tick();
   // 手牌
   const hand = mp.hand || [];
   if (ui.prevHand && g.phase.startsWith('x')) { /* 換牌後標示新牌 */ }
@@ -307,8 +324,8 @@ function render() {
       ban = req.title + (req.c != null ? `\n須優先交出「${CATN[req.c]}」（持有 ${hand.filter(x => cat(ty(x)) === req.c).length} 張，黃線標示）` : '') + `\n已選 ${ui.sel.size}/4`;
       acts = `<button class="btn gold pbtn" data-a="pick" ${ok ? '' : 'disabled'}>確認交出 ${ui.sel.size}/4</button>`;
     } else if (mode === 'target') {
-      ban = '【第二階段】你是莊家：選擇交換對象';
-      acts = `<div class="tgts">${req.opts.map(s => `<button class="btn gold" data-a="target" data-v="${s}"><img src="${avImg(G.avs[s])}" alt="">${esc(G.names[s])}</button>`).join('')}</div>`;
+      ban = req.canSkip ? '【第二階段】你是莊家：選擇交換對象，或選「不換牌」\n（不換＝第二、三階段都略過，直接開打）' : '【第二階段】你是莊家：選擇交換對象';
+      acts = `<div class="tgts">${req.opts.map(s => `<button class="btn gold" data-a="target" data-v="${s}"><img src="${avImg(G.avs[s])}" alt="">${esc(G.names[s])}</button>`).join('')}${req.canSkip ? `<button class="btn skip2" data-a="target" data-v="-1">不換牌</button>` : ''}</div>`;
     } else if (mode === 'cat') {
       ban = `指定 ${esc(G.names[req.tgt])} 交出的牌類：`;
       acts = `<div class="tgts">${CATN.map((n, i) => `<button class="btn gold" data-a="cat" data-v="${i}">${n}</button>`).join('')}</div>`;
@@ -328,12 +345,26 @@ function render() {
     }
   } else if (p && ui.answered === p.pid) ban = '等待其他玩家…';
   else if (g.phase.startsWith('x')) { const w = [0, 1, 2, 3].filter(s => !g.sel[s]).length; if (g.msg) ban = g.msg }
-  $('#acts').innerHTML = acts; $('#banner').textContent = ban.replace(/&amp;/g, '&');
+  const tm = p && p.timed && ui.answered !== p.pid && p.req.t !== 'next'; // 真人 ≥ 2 位：輪到我的每一步都有倒數
+  $('#acts').innerHTML = acts; $('#banner').innerHTML = esc(ban.replace(/&amp;/g, '&')) + (tm ? '<span class="tcd">⏱ <b id="tcdN"></b></span><i class="tline"><b></b></i>' : ''); $('#banner').classList.toggle('timed', !!tm);
   renderSettle();
   tick();
 }
-function tick() { const e = $('#tmr'); if (!e) return; const p = G && G.prompt; if (p && ui.answered !== p.pid && p.req.t !== 'next') { const s = Math.max(0, Math.ceil((ui.deadline - Date.now()) / 1000)); e.textContent = s <= 15 ? '⏱ ' + s : '' } else e.textContent = '' }
-setInterval(tick, 300);
+// 每步倒數（真人 ≥ 2 位時，伺服器計時）：我自己顯示牌桌中央「⏱ 秒數」＋頭像下方進度條；其他真人頭像下方也有進度條
+function tick() {
+  if (!G) return; const p = G.prompt, e = $('#tmr');
+  if (e) e.textContent = '';
+  const bn = $('#banner'), lb = bn && bn.querySelector('.tline b'), nn = $('#tcdN');
+  if (lb && p && p.timed) { const left = Math.max(0, ui.deadline - Date.now()), lim = p.limit || 15000, f = Math.min(1, left / lim); lb.style.width = (f * 100).toFixed(1) + '%'; bn.style.setProperty('--tc', f > .5 ? '#6fe39a' : f > .25 ? '#f2c14e' : '#ff6b5e'); bn.classList.toggle('hot', left <= 5000); if (nn) nn.textContent = Math.ceil(left / 1000) }
+  document.querySelectorAll('.av[data-s]').forEach(a => {
+    const s = +a.dataset.s, end = ui.tmEnd && ui.tmEnd[s], lim = (ui.tmLim && ui.tmLim[s]) || 15000;
+    const on = !!end && (s !== G.you || !G.prompt || ui.answered !== G.prompt.pid);
+    a.classList.toggle('timed', on); if (!on) return;
+    const left = Math.max(0, end - Date.now()), f = Math.min(1, left / lim), b = a.querySelector('.tbar b'), n = a.querySelector('.tnum');
+    b.style.width = (f * 100).toFixed(1) + '%'; a.style.setProperty('--tc', f > .5 ? '#6fe39a' : f > .25 ? '#f2c14e' : '#ff6b5e'); n.textContent = Math.ceil(left / 1000); a.classList.toggle('hot', left <= 5000)
+  })
+}
+setInterval(tick, 100);
 
 function answer(v) { const p = G.prompt; if (!p) return; ui.answered = p.pid; send({ k: 'ans', pid: p.pid, v }); SND.click(); render() }
 $('#hand').addEventListener('click', e => {
@@ -409,8 +440,8 @@ function renderSettle() {
     const ws = g.seats[r.w];
     h += `<h2>${esc(G.names[r.w])}　${r.how}！</h2>`;
     h += `<div class="whand">${(ws.hand || []).map(id => tile(id, id === r.winTile ? 'wt' : '')).join('')}${ws.melds.map(m => `<span class="mld">${m.ids.map(id => tile(id)).join('')}</span>`).join('')}${flw(r.w)}</div>`;
-    const an = ui.settleAnim, totTai = (r.tai | 0) + (r.dealerTai | 0), items = [...r.list, ...(r.dealerTai ? [[r.dealerTai, r.dealerLbl]] : [])];
-    h += `<div class="chips ${an ? 'anim' : ''}">${items.map(([n, x], i) => `<span class="chip" style="--d:${i * .18}s">${esc(x)} ${n}台</span>`).join('')}<span class="chip tot" style="--d:${items.length * .18}s">共 <b id="taiN" data-n="${totTai}">${totTai}</b> 台${r.from >= 0 ? `・${r.how === '榮胡' ? '放槍' : '付台'}：${esc(G.names[r.from])}` : ''}</span></div>`;
+    const an = ui.settleAnim, totTai = (r.tai | 0) + (r.dealerTai | 0), items = (r.items || [...r.list.map(([t, n]) => ({ n, t })), ...(r.dealerTai ? [{ n: r.dealerLbl, t: r.dealerTai }] : [])]).map(x => [x.t, x.n]);
+    h += `<div class="chips ${an ? 'anim' : ''}">${items.map(([n, x], i) => `<span class="chip ${n === 0 ? 'zero' : ''}" style="--d:${i * .18}s">${esc(x)} ${n} 台</span>`).join('')}<span class="chip tot" style="--d:${items.length * .18}s">共 <b id="taiN" data-n="${totTai}">${totTai}</b> 台${r.from >= 0 ? `・${r.how === '榮胡' ? '放槍' : '付台'}：${esc(G.names[r.from])}` : ''}</span></div>`;
   } else h += `<h2>流局</h2><div style="text-align:center;opacity:.85">牌摸完了，莊家連莊</div>`;
   h += `<div class="scores">${[0, 1, 2, 3].map(s => `<div class="sc1 ${s === r.w ? 'w' : ''}"><img src="${avImg(G.avs[s])}" alt=""><b>${esc(G.names[s])}</b><span class="d ${r.delta[s] > 0 ? 'p' : r.delta[s] < 0 ? 'n' : ''}">${r.delta[s] > 0 ? '+' : ''}${r.delta[s]}</span><span>總分 ${g.sc[s]}</span></div>`).join('')}</div>`;
   if (G.tier) {

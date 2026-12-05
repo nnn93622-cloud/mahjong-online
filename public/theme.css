@@ -284,3 +284,29 @@ html:has(body.legal-body),body.legal-body{overflow:auto;height:auto;-webkit-user
  .legal-card{margin:16px 14px;padding:24px 18px 20px}
  .legal-card h1{font-size:26px}
 }
+
+.prof-av{display:flex;align-items:center;gap:12px;margin:10px 0 4px}.prof-av img{width:52px;height:52px;border:2px solid #f2c14e99;border-radius:50%}.prof-av b{display:block;font-size:17px;color:#fff3c8}.prof-av small{color:var(--mute)}
+.dlg .ok{color:#7be0a4;min-height:18px;font-size:14px;text-align:center}
+.acct .ac-row #bProfile{padding:8px 12px}
+
+/* ===== 每步倒數（真人 ≥ 2 位）===== */
+.av .tbar,.av .tnum{display:none}
+.av.timed .tbar{display:block;position:absolute;left:-2px;right:-2px;bottom:-9px;height:5px;border-radius:3px;background:#0009;border:1px solid #ffffff22;overflow:hidden;z-index:3}
+.av.timed .tbar b{display:block;height:100%;width:100%;background:var(--tc,#6fe39a);transition:background .3s}
+.av.timed .tnum{display:flex;position:absolute;right:-9px;top:-9px;min-width:20px;height:20px;padding:0 4px;border-radius:10px;align-items:center;justify-content:center;font-size:11px;font-weight:900;background:#07140e;color:var(--tc,#6fe39a);border:1px solid var(--tc,#6fe39a);z-index:3;font-variant-numeric:tabular-nums}
+.av.timed{box-shadow:0 0 0 2px var(--tc,#6fe39a),0 0 14px 2px var(--tc,#6fe39a)}
+.av.timed.hot{animation:tmhot .5s infinite alternate}
+@keyframes tmhot{to{box-shadow:0 0 0 3px #ff6b5e,0 0 22px 5px #ff6b5e}}
+#tmr{font-weight:900;color:#6fe39a;font-variant-numeric:tabular-nums}#tmr.hot{color:#ff6b5e;animation:tmhot2 .5s infinite alternate}
+@keyframes tmhot2{to{opacity:.55}}
+.btn.skip2{background:linear-gradient(#7a8c82,#586a60);color:#fff}
+.chip.zero{background:#ffffff14;border-color:#ffffff30;color:#cfe0d5}
+.turn-note{margin:2px 0 0;font-size:12.5px;color:var(--mute);text-align:center}
+
+#banner.timed{padding-bottom:14px;border-color:var(--tc,#6fe39a)}
+#banner .tcd{display:inline-block;margin-left:10px;padding:1px 10px;border-radius:999px;background:#0008;border:1px solid var(--tc,#6fe39a);color:var(--tc,#6fe39a);font-weight:900;font-size:16px;font-variant-numeric:tabular-nums;white-space:nowrap}
+#banner .tline{position:absolute;left:12px;right:12px;bottom:5px;height:5px;border-radius:3px;background:#ffffff1f;overflow:hidden}
+#banner .tline b{display:block;height:100%;width:100%;background:var(--tc,#6fe39a)}
+#banner.timed.hot{animation:tmhot3 .5s infinite alternate}
+@keyframes tmhot3{to{box-shadow:0 0 0 2px #ff6b5e,0 8px 24px #ff6b5e66}}
+#acts{bottom:calc(100% + 84px)}

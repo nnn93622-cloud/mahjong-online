@@ -7,7 +7,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Noto+Serif+TC:wght@600;900&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="style.css">
-<link rel="stylesheet" href="theme.css?v=10">
+<link rel="stylesheet" href="theme.css?v=14">
 </head><body>
 <div id="lobby" class="scr">
   <header class="lb-hdr">
@@ -37,16 +37,17 @@
       <button class="hero-venue" id="bCreate"><span class="hv-art"><i class="lt a1"></i><i class="lt a2"></i><i class="lt a3"></i></span><span class="hv-t"><b>開私人房</b><small>邀朋友同桌 · 不計幣</small></span><span class="hv-go"><svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor"><path d="M8 5v14l11-7z"/></svg></span></button>
       <div class="join-box"><div class="jb-t"><b>朋友已經開好桌了？</b></div>
         <div class="joinrow"><input id="code" inputmode="numeric" maxlength="6" placeholder="輸入房號" autocomplete="off"><button class="btn green" id="bJoin">加入</button></div></div>
+      <p class="coin-note">私人房：真人 ≥ 2 位時每步限時 15 秒；開房後可選空位是否由電腦補上。</p>
       <div class="how"><h3>三階段換牌</h3>
         <ol class="steps"><li><i>①</i><span><b>交給下家 4 張</b><small>每人把 4 張牌傳給下家</small></span></li>
-        <li><i>②</i><span><b>莊家指定牌類</b><small>指定一位玩家與萬／筒／條／字，對方須優先交出</small></span></li>
-        <li><i>③</i><span><b>另外兩家互換</b><small>沿用同牌類，換完開始摸打</small></span></li></ol></div>
+        <li><i>②</i><span><b>莊家指定牌類（可不換）</b><small>指定一位玩家與萬／筒／條／字，對方須優先交出；莊家也可選「不換牌」</small></span></li>
+        <li><i>③</i><span><b>另外兩家互換</b><small>沿用同牌類，換完開始摸打（莊家不換則略過）</small></span></li></ol></div>
       <div class="tips"><b>幣怎麼算</b><small>胡牌應付＝底＋台數×每台。例如夜市小攤 50／20，糊 8 台：放槍者付 210；自摸則其餘三家各付 210。台數用本局既有的台（含莊家／連莊）。流局不計幣，輸最多輸到 0。訪客起始 1,000 幣，註冊帳號 5,000 幣（Google／Apple 註冊同樣 5,000）。<b>每晚 12 點（台北時間）自動補足到 1,000 幣</b>：不足 1,000 的補到剛好 1,000，超過的不會扣。好友房不計幣。</small></div>
     </section>
     <section class="pn" id="pnRules"><i class="wm">西</i>
       <div class="pn-h"><div><em>RULES</em><h2>規則簡介</h2></div><p>台灣 16 張 · 144 張<br>含 8 張花牌</p></div>
       <details class="rules" open><summary>展開／收合規則</summary>
-    <p>台灣16張麻將（含8張花牌，共144張）。摸到花牌（春夏秋冬梅蘭菊竹）要亮出並從牌尾補牌，開局也先補花。開局三階段換牌：①每人交4張給下家；②莊家指定一位玩家與一個牌類（萬/筒/條/字），對方須優先交出該類牌；③另外兩家沿用同牌類互換。之後依序摸打，可吃（僅上家打出的牌，房主可關閉）、碰、槓（明槓、暗槓、加槓）、自摸、榮胡（五組面子＋一對將，或八小對）。別人加槓的那張牌你剛好能胡，可以「搶槓」（+1台，暗槓不能搶）。按「聽」喊聽後手牌鎖定；首打或前8張內聽牌算天聽／地聽。新增台數：三元牌（中／發／白每組刻子或槓 1 台，成立小三元4台／大三元8台時不另計）、正花（自己門風的花每張 1 台：東=春梅、南=夏蘭、西=秋菊、北=冬竹）、花槓（同一組4張齊全 2 台，含該組正花）、搶槓 1 台、八仙過海（集滿8張花直接胡，8台，三家付）、七搶一（有7張花時別人摸到第8張，直接胡他，8台，由他付）。無字無花與平胡都須沒有花牌。牌摸完流局。空位由電腦補上，斷線時電腦會暫時代打，回來即可接手。</p>
+    <p>台灣16張麻將（含8張花牌，共144張）。摸到花牌（春夏秋冬梅蘭菊竹）要亮出並從牌尾補牌，開局也先補花。開局三階段換牌：①每人交4張給下家；②莊家指定一位玩家與一個牌類（萬/筒/條/字），對方須優先交出該類牌——莊家也可以選「不換牌」，第二、三階段就一起略過（只有第一階段是強制換牌）；③另外兩家沿用同牌類互換（莊家不換時沒有這一步）。之後依序摸打，可吃（僅上家打出的牌，房主可關閉）、碰、槓（明槓、暗槓、加槓）、自摸、榮胡（五組面子＋一對將，或八小對）。別人加槓的那張牌你剛好能胡，可以「搶槓」（+1台，暗槓不能搶）。按「聽」喊聽後手牌鎖定；首打或前8張內聽牌算天聽／地聽。新增台數：三元牌（中／發／白每組刻子或槓 1 台，成立小三元4台／大三元8台時不另計）、正花（自己門風的花每張 1 台：東=春梅、南=夏蘭、西=秋菊、北=冬竹）、花槓（同一組4張齊全 2 台，含該組正花）、搶槓 1 台、八仙過海（集滿8張花直接胡，8台，三家付）、七搶一（有7張花時別人摸到第8張，直接胡他，8台，由他付）。無字無花與平胡都須沒有花牌。牌摸完流局。胡牌時結算畫面會列出每一項牌型與台數（例如「八小對 8 台」），沒有任何牌型台＝「屁胡 0 台」，只收底。時間限制：同桌真人 ≥ 2 位時每一步限時 15 秒，超時由系統代為安全操作（打剛摸的牌、不吃碰槓胡、換牌交最孤立的 4 張、莊家不換牌）；只跟電腦玩不限時。空位由電腦補上，斷線時電腦會暫時代打，回來即可接手。</p>
       </details>
       <p class="site-legal in-pn"><a href="/privacy">隱私權政策</a><span>·</span><a href="/terms">服務條款</a><span>·</span><a href="CREDITS.md" target="_blank" rel="noopener">素材授權</a></p>
     </section>
@@ -62,6 +63,8 @@
     <div class="row c"><button class="btn green" id="bShare">分享邀請連結</button><button class="btn" id="bCopy">複製房號</button></div>
     <div id="seats" class="seats"></div>
     <label class="opt" id="optChiL"><input type="checkbox" id="optChi" checked> 允許吃牌（只能吃上家）</label>
+    <label class="opt" id="optFillL"><input type="checkbox" id="optFill" checked> 空位由電腦補上（關閉＝等 4 位真人到齊）</label>
+    <p class="turn-note" id="turnNote"></p>
     <button class="btn gold big" id="bStart">開始遊戲（空位由電腦補上）</button>
     <div id="wAuto" class="wauto hide"><b id="wAutoN">10</b> 秒後自動開局</div>
     <div id="wmsg" class="wmsg"></div>

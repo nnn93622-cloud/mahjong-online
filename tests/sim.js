@@ -24,7 +24,7 @@ function check(g, tag) {
       // 隨機真人：偶爾給無效答案以測試驗證
       switch (req.t) {
         case 'pick': { if (r < .05) return Promise.resolve([1, 2, 3]); return Promise.resolve(r < .5 ? g.aiPick(s, req.c) : [...S.h[s]].sort(() => rnd() - .5).slice(0, 4)) }
-        case 'target': return Promise.resolve(r < .05 ? 9 : req.opts[rnd() * 3 | 0]);
+        case 'target': return Promise.resolve(r < .05 ? 9 : r < .35 ? -1 : req.opts[rnd() * 3 | 0]); // -1＝莊家選「不換」
         case 'cat': return Promise.resolve(rnd() * 4 | 0);
         case 'tsumo': return Promise.resolve(r < .9);
         case 'kong': return Promise.resolve(r < .5 ? 0 : -1);

@@ -4,6 +4,7 @@
 // 新增：吃牌（僅下家、可由房主關閉）。修正：碰/吃後不再誤判為自摸。
 // v3 新增：8 張花牌（共144張，id 136-143 = 春夏秋冬梅蘭菊竹）、補花（含開局與連續補花，從牌尾補）、
 //   正花／花槓／八仙過海／七搶一、三元牌（每組中發白刻/槓 1 台，大小三元不另計）、搶槓（加槓時可搶，+1台）。
+const SKIP_SHANTEN = 2; // 電腦莊家第二階段：向聽數 ≤ 這個值就選「不換」
 const CFG = { base: 1, ronMult: 2, seeWind: false };
 const AI2 = require('./ai');
 const CATN = ['萬子', '筒子', '條子', '字牌'];
@@ -55,7 +56,7 @@ class Aborted extends Error { }
 class Game {
   // io: { decide(seat, req) -> Promise<answer>, update(), event(ev), isHuman(seat) }
   constructor(o) {
-    this.io = o.io; this.speed = o.speed ?? 1; this.chi = o.chi !== false; this.rng = o.rng || Math.random; this.aiLevels = o.aiLevels || [2, 2, 2, 2];
+    this.io = o.io; this.speed = o.speed ?? 1; this.chi = o.chi !== false; this.skip2 = o.skip2 !== false; this.rng = o.rng || Math.random; this.aiLevels = o.aiLevels || [2, 2, 2, 2];
     this.dead = false; this.hands = 0;
     this.S = {
       h: [[], [], [], []], m: [[], [], [], []], d: [[], [], [], []], wall: [], dealer: 0, rw: 0, hi: 0, run: 0, nd: 0, call: 0, ld: -1, kb: 0,
@@ -82,7 +83,37 @@ class Game {
   // v4：預設使用 ai.js（向聽數牌效＋防守）；aiLevels[seat] === 1 時使用舊版（供模擬對戰比較）
   aiPick(seat, c) { return this.aiLevels[seat] === 1 ? this.aiPickV1(seat, c) : AI2.pick4(this.S, seat, c) }
   aiDiscard(t) { return this.aiLevels[t] === 1 ? this.aiDiscardV1(t) : AI2.chooseDiscard(this.S, t, this.S.h[t], true) }
-  ai(seat, req) { return this.aiLevels[seat] === 1 ? this.aiV1(seat, req) : AI2.decide(this, seat, req) }
+  ai(seat, req) {
+    // 第二階段莊家可選「不換」（req.canSkip）。電腦莊家：手牌已經很好（向聽數 ≤ SKIP_SHANTEN）就不換，避免拆掉好牌；否則照原本的方式選對象
+    if (req.t === 'target' && req.canSkip && this.aiSkip2(seat)) return -1;
+    return this.aiLevels[seat] === 1 ? this.aiV1(seat, req) : AI2.decide(this, seat, req)
+  }
+  aiSkip2(seat) { return AI2.handShanten(this.S.h[seat]) <= SKIP_SHANTEN }
+  // ===== 逾時自動出牌（真人 ≥ 2 位時每步 15 秒；超過就由伺服器代做「最安全」的動作）=====
+  // 打牌：剛摸進的牌（沒有就打最右邊的牌）；吃碰槓胡：不要（pass）；暗槓／加槓：不槓；自摸：不胡（pass）；
+  // 換牌：交出最孤立的 4 張；莊家第二階段：不換；選牌類：照電腦的建議。
+  timeoutAct(seat, req) {
+    const S = this.S, h = S.h[seat];
+    switch (req.t) {
+      case 'discard': {
+        if (S.cur === seat && S.dw >= 0 && h.includes(S.dw)) return { id: S.dw, ting: false };
+        const r = [...h].sort((a, b) => ty(a) - ty(b) || a - b); return { id: r[r.length - 1], ting: false }
+      }
+      case 'claim': return { a: 'pass' };
+      case 'kong': return -1;
+      case 'tsumo': return false;
+      case 'pick': return this.isolatedPick(seat, req.c);
+      case 'target': return req.canSkip ? -1 : req.opts[0];
+      default: return this.ai(seat, req)
+    }
+  }
+  // 最孤立的 4 張：同牌／相鄰（±1、±2 同花色）越少越孤立；若莊家指定了牌類 c，該類牌（最多 4 張）必須先交出
+  isolatedPick(seat, c) {
+    const h = this.S.h[seat], cn = counts(h), sc = id => { const t = ty(id); let v = (cn[t] - 1) * 3; if (t < 27) { const k = t % 9; for (const [d, w] of [[-2, 1], [-1, 2], [1, 2], [2, 1]]) { const q = k + d; if (q >= 0 && q < 9) v += cn[t + d] * w } } return v };
+    const a = [...h].sort((x, y) => sc(x) - sc(y) || x - y);
+    let pick; if (c == null) pick = a.slice(0, 4); else { const must = a.filter(x => cat(ty(x)) === c).slice(0, 4); pick = [...must, ...a.filter(x => !must.includes(x)).slice(0, 4 - must.length)] }
+    return okSel(h, pick, c) ? pick : this.aiPick(seat, c)
+  }
   aiPickV1(seat, c) {
     const h = this.S.h[seat], s = [...h].sort((a, b) => this.val(seat, h, a) - this.val(seat, h, b));
     if (c == null) return s.slice(0, 4); const must = s.filter(x => cat(ty(x)) === c);
@@ -205,7 +236,14 @@ class Game {
     const D = S.dealer; S.phase = 'x2';
     this.msg(`【第二階段】莊家（${S.names[D]}）選擇交換對象與牌類`);
     const others = [1, 2, 3].map(k => (D + k) % 4);
-    let T = await this.ask(D, { t: 'target', opts: others }); if (!others.includes(T)) T = others[0];
+    let T = await this.ask(D, { t: 'target', opts: others, canSkip: this.skip2 });
+    if (this.skip2 && T === -1) { // 莊家選「不換」：第二階段略過。第三階段是「另外兩家沿用第二階段指定的牌類互換」，沒有指定牌類就沒有第三階段，所以一併略過（只有第一階段是強制換牌）
+      S.xinfo = null; S.sel = [0, 0, 0, 0]; this.ev({ k: 'skip2' });
+      this.msg(`【第二階段】莊家（${S.names[D]}）選擇「不換牌」，第二、三階段略過`); await this.sleep(1400);
+      S.phase = 'play'; this.msg('換牌完成，開始打牌！'); await this.sleep(800);
+      return this.play(D)
+    }
+    if (!others.includes(T)) T = others[0];
     let C = await this.ask(D, { t: 'cat', tgt: T }); if (![0, 1, 2, 3].includes(C)) C = 0;
     S.xinfo = { T, C };
     this.msg(`【第二階段】莊家（${S.names[D]}）指定 ${S.names[T]}，牌類：${CATN[C]}`); await this.sleep(1000);
@@ -347,6 +385,10 @@ class Game {
       ps.forEach(p => { const v = (CFG.base + t + ((w === D || p === D) ? x : 0)) * (ron ? CFG.ronMult : 1); d[p] -= v; d[w] += v });
       d.forEach((v, i) => S.sc[i] += v);
       res.tai = t; res.list = l; if (w === D || ps.includes(D)) { res.dealerTai = x; res.dealerLbl = S.run > 0 ? '連莊' + S.run : '莊家' }
+      // 具名台數清單（只是把既有的台依序列出來，總台數不變）：胡牌牌型 → 莊家 1 台 → 連莊 N（2N 台）；沒有任何牌型台＝「屁胡 0 台」
+      res.items = l.map(([n, nm]) => ({ n: nm, t: n })); if (!res.items.length) res.items.push({ n: '屁胡', t: 0 });
+      if (res.dealerTai) { res.items.push({ n: '莊家', t: 1 }); if (S.run > 0) res.items.push({ n: '連莊' + S.run, t: 2 * S.run }) }
+      res.total = res.tai + (res.dealerTai || 0)
     }
     // 換莊／圈數先算好，等大家按「下一局」後才套用，結算畫面才會顯示本局的門風與莊家
     const nx = { run: S.run, dealer: S.dealer, hi: S.hi, rw: S.rw };

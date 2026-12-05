@@ -45,12 +45,16 @@ const AIN = ['電腦・穩健', '電腦・進攻', '電腦・策略', '電腦・
 const send = (ws, o) => { if (ws && ws.readyState === 1) ws.send(JSON.stringify(o)) };
 const clean = (s, n) => String(s || '').replace(/[\u0000-\u001f<>&"'`]/g, '').trim().slice(0, n);
 const TO = { pick: 45000, target: 20000, cat: 20000, discard: 30000, claim: 12000, kong: 15000, tsumo: 15000, next: 25000 };
+// 計時規則：同一桌真人（在線）≥ 2 位時，每一步（打牌、吃碰槓胡／過、聽、換牌選牌、莊家第二階段）都只有 TURN_MS；超時由伺服器代做安全動作（engine.timeoutAct）。
+// 只有 1 位真人（其餘是電腦）不計時；另有 AFK_MS 的長時間防呆（沒人理也不會永遠卡住房間），不顯示倒數。
+const TURN_MS = process.env.MJ_TURN_MS != null ? +process.env.MJ_TURN_MS : 15000, AFK_MS = process.env.MJ_AFK_MS != null ? +process.env.MJ_AFK_MS : 180000;
+const humansOn = r => r.seats.filter(x => x && x.tok && isOn(x.tok)).length;
 const AID = { pick: 400, target: 600, cat: 400, discard: 650, claim: 0, kong: 300, tsumo: 300, next: 0 };
 
 function newCode() { for (; ;) { const c = String(1000 + crypto.randomInt(9000)); if (!rooms.has(c)) return c } }
 function roomInfo(r, tok) {
   const T = r.tier ? COINS.tierOf(r.tier) : null;
-  return { code: r.code, started: r.started, chi: r.chi, host: r.host === tok, tier: T ? { id: T.id, name: T.name, base: T.base, tai: T.tai, min: T.min } : null, auto: r.autoAt ? Math.max(0, r.autoAt - Date.now()) : 0,
+  return { code: r.code, started: r.started, chi: r.chi, host: r.host === tok, fill: r.fill !== false, humans: r.seats.filter(x => x && x.tok).length, turnMs: TURN_MS, tier: T ? { id: T.id, name: T.name, base: T.base, tai: T.tai, min: T.min } : null, auto: r.autoAt ? Math.max(0, r.autoAt - Date.now()) : 0,
     seats: r.seats.map((x, i) => x ? { name: x.name, av: x.av, ai: !x.tok, acct: !!x.uid, on: x.tok ? isOn(x.tok) : true, you: x.tok === tok, host: x.tok === r.host, seat: i } : null) }
 }
 function isOn(tok) { const s = sessions.get(tok); return !!(s && s.ws && s.ws.readyState === 1) }
@@ -65,7 +69,7 @@ function pushState(r) {
     r.seats.forEach((x, i) => {
       if (!x.tok) return; const s = sessions.get(x.tok); if (!s || !s.ws) return;
       const p = r.prompts.get(i);
-      send(s.ws, { k: 'st', you: i, tier: r.tier ? (({ id, name, base, tai }) => ({ id, name, base, tai }))(COINS.tierOf(r.tier)) : null, coin: r.coinRes ? r.coinRes[i] || null : null, g: r.game.view(i), names, avs: r.seats.map(y => y.av), ai: r.seats.map(y => !y.tok || !isOn(y.tok)), ev, prompt: p ? { pid: p.pid, req: p.req, left: Math.max(0, p.deadline - Date.now()) } : null })
+      send(s.ws, { k: 'st', you: i, tier: r.tier ? (({ id, name, base, tai }) => ({ id, name, base, tai }))(COINS.tierOf(r.tier)) : null, coin: r.coinRes ? r.coinRes[i] || null : null, g: r.game.view(i), names, avs: r.seats.map(y => y.av), ai: r.seats.map(y => !y.tok || !isOn(y.tok)), ev, tm: r.seats.map((_, j) => { const q = r.prompts.get(j); return q && q.timed && !q.fin ? { left: Math.max(0, q.deadline - Date.now()), limit: TURN_MS } : null }), prompt: p ? { pid: p.pid, req: p.req, left: Math.max(0, p.deadline - Date.now()), timed: !!p.timed, limit: p.timed ? TURN_MS : 0 } : null })
     })
   })
 }
@@ -81,11 +85,12 @@ function startGame(r) {
     decide: (s, req) => new Promise(resolve => {
       const x = r.seats[s];
       if (!io.isHuman(s)) { const d = (AID[req.t] || 0) * SPEED; const f = () => resolve(r.game.dead ? null : r.game.ai(s, req)); return d ? setTimeout(f, d) : setImmediate(f) }
-      const pid = ++r.pid, to = (TO[req.t] || 20000);
-      const p = { pid, req, deadline: Date.now() + to, resolve: null };
+      const pid = ++r.pid, timed = req.t !== 'next' && humansOn(r) >= 2, to = req.t === 'next' ? TO.next : timed ? TURN_MS : AFK_MS;
+      const p = { pid, req, deadline: Date.now() + to, resolve: null, timed };
       p.done = v => { if (p.fin) return; p.fin = true; clearTimeout(p.timer); if (r.prompts.get(s) === p) r.prompts.delete(s); resolve(v); pushState(r); if (req.t === 'next' && r.tier) setImmediate(() => checkBroke(r, s).catch(e => console.error('broke', e.message))) };
-      p.ai = () => p.done(r.game.dead ? null : r.game.ai(s, req));
-      p.timer = setTimeout(p.ai, to);
+      p.ai = () => p.done(r.game.dead ? null : r.game.ai(s, req)); // 玩家離線／離開：電腦接手
+      p.auto = () => p.done(r.game.dead ? null : r.game.timeoutAct(s, req)); // 逾時：做最安全的動作
+      p.timer = setTimeout(p.auto, to);
       r.prompts.set(s, p); pushState(r)
     })
   };
@@ -94,6 +99,12 @@ function startGame(r) {
   r.game.run().catch(e => { console.error('game crash', r.code, e); r.seats.forEach(x => { const s = x.tok && sessions.get(x.tok); s && send(s.ws, { k: 'err', m: '遊戲發生錯誤：' + e.message }) }) })
 }
 
+// 真人少於 2 位時（有人離線／離開）：還在倒數的步驟改成不計時
+function retimePrompts(r) {
+  if (!r.prompts || humansOn(r) >= 2) return;
+  for (const p of r.prompts.values()) if (p.timed && !p.fin) { p.timed = false; clearTimeout(p.timer); p.deadline = Date.now() + AFK_MS; p.timer = setTimeout(p.auto, AFK_MS) }
+  pushState(r)
+}
 function destroyRoom(r, why) {
   clearTimeout(r.autoTimer);
   if (r.game) { r.game.dead = true; for (const p of r.prompts.values()) p.done(null) }
@@ -107,7 +118,7 @@ function leaveRoom(s) {
   else { r.seats[i].tok = null; r.seats[i].uid = null; r.seats[i].gid = null; r.seats[i].name += '(電腦代打)'; const p = r.prompts.get(i); p && p.ai(); pushState(r) }
   if (r.host === s.token) { const nx = r.seats.find(x => x && x.tok); r.host = nx ? nx.tok : null }
   if (!r.seats.some(x => x && x.tok)) return destroyRoom(r, '房間已無玩家');
-  roomBroadcast(r)
+  roomBroadcast(r); retimePrompts(r)
 }
 function bindSession(s, ws) {
   if (s.ws && s.ws !== ws) { try { s.ws.close(4000, 'replaced') } catch (e) { } }
@@ -164,14 +175,14 @@ async function checkBroke(r, s) { // 每局結束按「下一局」後：餘額�
   leaveRoom(ss); send(ss.ws, { k: 'left' }); sendWallet(ss)
 }
 function makeRoom(s, tier) {
-  const r = { code: newCode(), host: s.token, started: false, chi: true, tier: tier || 0, seats: [{ tok: s.token, name: s.name, av: s.av, uid: s.uid || null, gid: s.gid || null }, null, null, null], created: Date.now() };
+  const r = { code: newCode(), host: s.token, started: false, chi: true, fill: true, tier: tier || 0, seats: [{ tok: s.token, name: s.name, av: s.av, uid: s.uid || null, gid: s.gid || null }, null, null, null], created: Date.now() };
   if (tier) { r.autoAt = Date.now() + AUTO_MS; r.autoTimer = setTimeout(() => { if (!r.started && rooms.get(r.code) === r) startGame(r) }, AUTO_MS) }
   rooms.set(r.code, r); s.code = r.code; return r
 }
 const authTries = new Map(); // ip -> [時間...]，每分鐘最多 10 次登入／註冊
 function authLimited(ip) { const now = Date.now(), a = (authTries.get(ip) || []).filter(t => now - t < 60000); a.push(now); authTries.set(ip, a); return a.length > (+process.env.AUTH_LIMIT || 10) }
 function applyUser(s, u) {
-  s.uid = u.id; s.name = u.display.slice(0, 10); s.av = u.av;
+  s.uid = u.id; s.name = Array.from(u.display).slice(0, 12).join(''); s.av = u.av;
   const r = s.code && rooms.get(s.code); if (r) { const i = seatOf(r, s.token); if (i >= 0 && !r.started) { r.seats[i].uid = u.id; r.seats[i].name = s.name; r.seats[i].av = s.av; roomBroadcast(r) } }
 }
 
@@ -203,6 +214,13 @@ wss.on('connection', (ws, req) => {
     }
     if (m.k === 'logout') { accounts.logout(m.atok).catch(() => { }); s.uid = null; const r = s.code && rooms.get(s.code); if (r && !r.started) { const i = seatOf(r, s.token); if (i >= 0) r.seats[i].uid = null; roomBroadcast(r) } send(ws, { k: 'acct', user: null }); return sendWallet(s) }
     if (m.k === 'me') return sendAcct(s);
+    if (m.k === 'setname') { // 修改顯示名稱（所有註冊玩家；訪客用大廳的暱稱欄）
+      if (!s.uid) return send(ws, { k: 'profErr', m: '登入後才能修改姓名' });
+      if (authLimited(ws.ip)) return send(ws, { k: 'profErr', m: '操作太頻繁，請一分鐘後再試' });
+      accounts.setDisplay(s.uid, m.name).then(u => { applyUser(s, u); sendAcct(s); send(ws, { k: 'profOk', name: u.display }) })
+        .catch(e => send(ws, { k: 'profErr', m: /名稱|姓名|帳號/.test(e.message) ? e.message : '伺服器忙碌，請稍後再試' }));
+      return
+    }
     if (m.k === 'authnonce') { // Google／Apple 登入用的一次性 nonce（10 分鐘內有效、只能用一次）
       if (authLimited(ws.ip)) return send(ws, { k: 'acctErr', m: '嘗試太多次，請一分鐘後再試' });
       s.nonces = (s.nonces || []).filter(n => n.exp > Date.now()).slice(-4); const n = crypto.randomBytes(16).toString('hex'); s.nonces.push({ n, exp: Date.now() + 600000 });
@@ -251,14 +269,17 @@ wss.on('connection', (ws, req) => {
     }
     const r = s.code && rooms.get(s.code); if (!r) return;
     if (m.k === 'leave') { leaveRoom(s); return send(ws, { k: 'left' }) }
-    if (m.k === 'opt' && r.host === s.token && !r.started) { r.chi = !!m.chi; return roomBroadcast(r) }
-    if (m.k === 'start' && r.host === s.token && !r.started) return startGame(r);
+    if (m.k === 'opt' && r.host === s.token && !r.started) { if (m.chi != null) r.chi = !!m.chi; if (m.fill != null && !r.tier) r.fill = !!m.fill; return roomBroadcast(r) }
+    if (m.k === 'start' && r.host === s.token && !r.started) {
+      if (r.fill === false && !r.tier && r.seats.filter(x => x && x.tok).length < 4) return send(ws, { k: 'err', m: '已關閉電腦補位，要 4 位真人到齊才能開始（或打開「空位由電腦補上」）' });
+      return startGame(r)
+    }
     if (m.k === 'ans' && r.started) { const i = seatOf(r, s.token), p = r.prompts.get(i); if (p && p.pid === m.pid) p.done(m.v); return }
   });
   ws.on('close', () => {
     const s = ws.sess; if (!s || s.ws !== ws) return; s.ws = null; s.lastSeen = Date.now();
     const r = s.code && rooms.get(s.code); if (!r) return;
-    if (r.started) { const i = seatOf(r, s.token), p = r.prompts.get(i); if (p) setTimeout(() => p.ai(), 300); pushState(r) }
+    if (r.started) { const i = seatOf(r, s.token), p = r.prompts.get(i); if (p) setTimeout(() => p.ai(), 300); retimePrompts(r); pushState(r) }
     roomBroadcast(r)
   })
 });
