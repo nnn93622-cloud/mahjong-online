@@ -1,4 +1,4 @@
-// 真瀏覽器：訪客從場館入座→打到結算→核對幣（底＋台×每台；放槍一人付、自摸三家各付，輸到 0 封頂）→低於門檻回大廳→免費補給
+// 真瀏覽器：訪客從場館入座→打到結算→核對幣（底＋台×每台；放槍一人付、自摸三家各付，輸到 0 封頂）→低於門檻回大廳→每晚補足提示
 // 用法：node tests/e2e-coins.js [desktop|mobile] [輸出資料夾]    （會自己啟動一個本機伺服器，不碰線上資料）
 const { spawn } = require('child_process'), os = require('os'), path = require('path'), fs = require('fs'), assert = require('assert');
 const { launch, step } = require('./lib');
@@ -6,7 +6,7 @@ const MODE = process.argv[2] || 'desktop', OUT = process.argv[3] || '/tmp', PORT
 const VP = { desktop: [{ width: 1280, height: 800 }, {}], mobile: [{ width: 390, height: 844 }, { isMobile: true, hasTouch: true, deviceScaleFactor: 2 }] }[MODE];
 (async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mjcoine2e-'));
-  fs.writeFileSync(path.join(dir, 'accounts.json'), JSON.stringify({ users: {}, tokens: {}, seq: 0, guests: { [GID]: { coins: 250, bonusAt: 0, at: Date.now() } } })); // 250 幣：進得了第 1 級（200），輸一兩把就低於門檻
+  fs.writeFileSync(path.join(dir, 'accounts.json'), JSON.stringify({ users: {}, tokens: {}, seq: 0, guests: { [GID]: { coins: 250, refillDay: require('../coins').taipeiDay(Date.now()), at: Date.now() } } })); // 250 幣：進得了第 1 級（200），輸一兩把就低於門檻
   const srv = spawn('node', ['server.js'], { cwd: path.join(__dirname, '..'), env: { ...process.env, PORT, DATA_DIR: dir, SPEED: 0, MJ_AUTO_MS: 600, DATABASE_URL: '' }, stdio: 'ignore' });
   await new Promise(r => setTimeout(r, 1500));
   const b = await launch(), ctx = await b.newContext({ viewport: VP[0], ...VP[1] }); await ctx.addInitScript(g => localStorage.setItem('mj2_gid', g), GID);
@@ -42,16 +42,16 @@ const VP = { desktop: [{ width: 1280, height: 800 }, {}], mobile: [{ width: 390,
       await p.click('[data-a="next"]', { timeout: 5000 });
       if (bal >= 200) { await p.waitForFunction(() => !G.g || G.g.phase !== 'end', null, { timeout: 30000 }); continue }
       if (bal < 200) { // 低於第 1 級門檻 200：被請回大廳、出現補給
-        await p.waitForSelector('#lobby:not(.hide)', { timeout: 8000 }); await p.waitForSelector('#refillBox:not(.hide)'); log('餘額', bal, '→ 回大廳，顯示補給'); kicked = true;
+        await p.waitForSelector('#lobby:not(.hide)', { timeout: 8000 }); await p.waitForSelector('#refillBox.low'); log('餘額', bal, '→ 回大廳，顯示每晚補足提示'); kicked = true;
+        assert(/每晚 12 點自動補足到 1,000/.test(await p.textContent('#refillBox'))); assert.strictEqual(await p.$$('#bRefill').then(a => a.length), 0, '不應再有手動領取按鈕');
         assert.strictEqual(await p.$$eval('.vn.on', e => e.length), 0); await p.screenshot({ path: `${OUT}/e2e-broke-lobby-${MODE}.png` });
-        await p.click('#bRefill'); await p.waitForFunction(() => document.querySelector('#coinN').textContent === '1,000', null, { timeout: 5000 }); log('免費補給後 1,000 幣');
-        assert.strictEqual(await p.$$eval('.vn.on', e => e.length), 1);
+        assert.strictEqual((await p.textContent('#coinN')).replace(/,/g, ''), String(bal)); // 今天已補過，餘額不變，要等今晚 12 點
       }
       continue
     }
     await step(p).catch(() => { }); await p.waitForTimeout(120)
   }
   assert(hands >= 1, '沒有打完任何一局'); assert.strictEqual(p.errs.length, 0, p.errs.join('|'));
-  console.log(`e2e coins ${MODE}: OK（${hands} 局，趕出場＋補給 ${kicked ? '已驗證' : '本次沒輸到門檻以下'}）`);
+  console.log(`e2e coins ${MODE}: OK（${hands} 局，趕出場＋每晚補足提示 ${kicked ? '已驗證' : '本次沒輸到門檻以下'}）`);
   await b.close(); srv.kill(); process.exit(0)
 })().catch(e => { console.log('FAIL', e.message); process.exit(1) });

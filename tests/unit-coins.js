@@ -1,4 +1,4 @@
-// 遊戲幣：結算、場館門檻、補給、帳號升級、排行榜欄位（檔案版必測；有 pg-mem 時也測 Postgres 版）
+// 遊戲幣：結算、場館門檻、每晚 12 點自動補足、帳號升級、排行榜欄位（檔案版必測；有 pg-mem 時也測 Postgres 版）
 const assert = require('assert'), os = require('os'), path = require('path'), fs = require('fs');
 const C = require('../coins'), { Accounts } = require('../store');
 let pass = 0, fail = 0;
@@ -16,7 +16,17 @@ const GID = 'a'.repeat(32), GID2 = 'b'.repeat(32);
   await ok('pure', '新註冊 5000 幣可進第 1~2 級，第 3、4 級鎖住', () => {
     assert.deepStrictEqual(C.TIERS.map(t => C.canEnter(C.ACCT_START, t)), [true, true, false, false]);
     assert.deepStrictEqual(C.TIERS.map(t => C.need(C.ACCT_START, t)), [0, 0, 5000, 25000]) });
-  await ok('pure', '補給後 1000 幣仍進得了第 1 級', () => { assert(C.canEnter(C.GUEST_REFILL, C.TIERS[0])); assert(C.GUEST_REFILL >= C.TIERS[0].min) });
+  await ok('pure', '補足到 1000 後仍進得了第 1 級', () => { assert(C.canEnter(C.DAILY_FLOOR, C.TIERS[0])); assert.strictEqual(C.DAILY_FLOOR, 1000) });
+  await ok('pure', '台北日期邊界：23:59:59 還是前一天，00:00:00 換日（UTC+8，不受伺服器時區影響）', () => {
+    assert.strictEqual(C.taipeiDay(Date.parse('2026-12-05T15:59:59Z')), '2026-12-05'); assert.strictEqual(C.taipeiDay(Date.parse('2026-12-05T16:00:00Z')), '2026-12-06');
+    assert.strictEqual(C.taipeiDay(Date.parse('2026-12-31T16:00:00Z')), '2027-01-01'); assert.strictEqual(C.taipeiDay(Date.parse('2026-12-05T00:00:00+08:00')), '2026-12-05');
+    assert.strictEqual(C.msToNextMidnight(Date.parse('2026-12-05T15:59:59Z')), 1000); assert.strictEqual(C.msToNextMidnight(Date.parse('2026-12-05T16:00:00Z')), 86400000) });
+  await ok('pure', 'dailyTopUp：不足 1000 補到剛好 1000、1000 以上不動、同一天不重複補', () => {
+    const T = '2026-12-06', Y = '2026-12-05';
+    for (const c of [0, 1, 199, 999]) assert.deepStrictEqual(C.dailyTopUp(c, Y, T), { coins: 1000, day: T, topped: true });
+    for (const c of [1000, 1001, 5000, 123456]) assert.deepStrictEqual(C.dailyTopUp(c, Y, T), { coins: c, day: T, topped: false });
+    assert.deepStrictEqual(C.dailyTopUp(300, T, T), { coins: 300, day: T, topped: false }); // 今天已補過：就算又輸光也等明天
+    assert.strictEqual(C.dailyTopUp(300, '', T).coins, 1000) });
   await ok('pure', '例：50/20 糊 8 台，應付 210；放槍只由放槍者付 210', () => {
     const t = C.TIERS[0]; assert.strictEqual(C.payOf(t, 8), 210);
     const st = C.settleTable([1000, 1000, 1000, 1000], { w: 0, how: '榮胡', from: 1, tai: 8, dealerTai: 0 }, t);
@@ -45,7 +55,6 @@ const GID = 'a'.repeat(32), GID2 = 'b'.repeat(32);
     const broke = C.settleTable([0, 0, 0, 0], res, t); assert.deepStrictEqual(broke.applied, [0, 0, 0, 0]);
     const vsBot = C.settleTable([1000, null, null, null], { w: 0, how: '自摸', from: -1, tai: 8, dealerTai: 0 }, t);
     assert.deepStrictEqual(vsBot.applied, [630, -210, -210, -210]) }); // 電腦視為付得起
-  await ok('pure', '餘額低於最低場門檻才能領補給', () => { assert(C.canRefill(0) && C.canRefill(199) && !C.canRefill(200) && !C.canRefill(1000)) });
 
   // ---- 儲存層 ----
   async function suite(tag, mk) {
@@ -63,16 +72,31 @@ const GID = 'a'.repeat(32), GID2 = 'b'.repeat(32);
       await A.applyCoins(g, -920); assert.strictEqual(await A.coins(g), 80);
       const r = await A.applyCoins(g, st.applied[1]); assert.strictEqual(r.after, 0); assert.strictEqual(await A.coins(g), 0);
       const r2 = await A.applyCoins(g, -9); assert.strictEqual(r2.after, 0); assert.strictEqual(await A.coins(g), 0) });
-    await ok(tag, '訪客補給：餘額 ≥100 不能領；歸零後領回 1000', async () => {
-      const g = { gid: 'c'.repeat(32) }; assert.strictEqual((await A.refill({ gid: GID })).ok, false);
-      const r = await A.refill(g); assert.strictEqual(r.ok, true); assert.strictEqual(await A.coins(g), 1000) });
-    await ok(tag, '會員救濟金：餘額低於 100 才能領，+1000，24 小時一次', async () => {
-      assert.strictEqual((await A.refill({ uid: u.id })).ok, false); // 5000 幣不能領
-      await A.applyCoins({ uid: u.id }, -5000); assert.strictEqual(await A.coins({ uid: u.id }), 0);
-      const t0 = Date.now(), r = await A.refill({ uid: u.id }, t0); assert.strictEqual(r.ok, true); assert.strictEqual(await A.coins({ uid: u.id }), 1000);
-      await A.applyCoins({ uid: u.id }, -5000); assert.strictEqual(await A.coins({ uid: u.id }), 0);
-      const r2 = await A.refill({ uid: u.id }, t0 + 3600000); assert.strictEqual(r2.ok, false); assert(r2.wait > 0); assert.strictEqual(await A.coins({ uid: u.id }), 0);
-      const r3 = await A.refill({ uid: u.id }, t0 + C.ACCT_BONUS_MS + 1000); assert.strictEqual(r3.ok, true); assert.strictEqual(await A.coins({ uid: u.id }), 1000) });
+    await ok(tag, '每晚 12 點補足（訪客）：23:59 不補、00:00 補到 1000、同日冪等、隔天再補', async () => {
+      const g = { gid: 'c'.repeat(32) }, d0 = Date.parse('2026-12-05T10:00:00Z'); assert.strictEqual(await A.wallet(g, d0), 1000);
+      await A.applyCoins(g, -700); assert.strictEqual(await A.coins(g), 300);
+      assert.strictEqual(await A.wallet(g, Date.parse('2026-12-05T15:59:59Z')), 300); // 台北 12/05 23:59:59
+      assert.strictEqual(await A.wallet(g, Date.parse('2026-12-05T16:00:00Z')), 1000); // 台北 12/06 00:00:00
+      await A.applyCoins(g, -500); assert.strictEqual(await A.wallet(g, Date.parse('2026-12-06T05:00:00Z')), 500); // 同一天不再補
+      assert.strictEqual(await A.wallet(g, Date.parse('2026-12-06T15:59:59Z')), 500);
+      assert.strictEqual(await A.wallet(g, Date.parse('2026-12-06T16:00:00Z')), 1000) }); // 隔天補
+    await ok(tag, '每晚補足（會員）：低於 1000 補、高於 1000（含 5000）不動不扣', async () => {
+      const d0 = Date.parse('2026-12-05T10:00:00Z'), nx = Date.parse('2026-12-05T16:00:01Z');
+      assert.strictEqual(await A.wallet({ uid: u.id }, d0), 5000); assert.strictEqual(await A.wallet({ uid: u.id }, nx), 5000);
+      await A.applyCoins({ uid: u.id }, -4900); assert.strictEqual(await A.coins({ uid: u.id }), 100);
+      assert.strictEqual(await A.wallet({ uid: u.id }, nx + 1000), 100); // 今天（12/06）已經登記過，不補
+      assert.strictEqual(await A.wallet({ uid: u.id }, Date.parse('2026-12-06T16:00:00Z')), 1000);
+      await A.applyCoins({ uid: u.id }, 4000); assert.strictEqual(await A.wallet({ uid: u.id }, Date.parse('2026-12-07T16:00:00Z')), 5000) });
+    await ok(tag, '定時工作 dailyAll：全體（訪客＋會員）補足、高於 1000 不動、重跑不會再補', async () => {
+      const day1 = Date.parse('2026-12-10T10:00:00Z'), day2 = Date.parse('2026-12-10T16:00:00Z');
+      const gs = ['1', '2', '3'].map(c => ({ gid: c.repeat(32) })), m2 = (await A.register('Daily' + tag.length, 'secret1', 1)).user;
+      for (const g of gs) await A.wallet(g, day1); await A.wallet({ uid: m2.id }, day1);
+      await A.applyCoins(gs[0], -1000); await A.applyCoins(gs[1], -400); await A.applyCoins(gs[2], 500); await A.applyCoins({ uid: m2.id }, -4500);
+      const r = await A.dailyAll(day2); assert(r.topped >= 3, JSON.stringify(r));
+      assert.strictEqual(await A.coins(gs[0]), 1000); assert.strictEqual(await A.coins(gs[1]), 1000); assert.strictEqual(await A.coins(gs[2]), 1500); assert.strictEqual(await A.coins({ uid: m2.id }), 1000);
+      await A.applyCoins(gs[0], -999); const r2 = await A.dailyAll(day2 + 3600e3); assert.strictEqual(r2.topped, 0); assert.strictEqual(await A.coins(gs[0]), 1); // 同一天重跑不再補
+      assert.strictEqual(await A.wallet(gs[0], day2 + 7200e3), 1); // 懶補也不會重複
+      const r3 = await A.dailyAll(Date.parse('2026-12-11T16:00:00Z')); assert(r3.topped >= 1); assert.strictEqual(await A.coins(gs[0]), 1000) });
     await ok(tag, '排行榜帶幣餘額欄位、且不洩漏雜湊', async () => { await A.addResult(u.id, { games: 1, wins: 1, score: 5 }); const top = await A.top(5); assert(top.length && typeof top[0].coins === 'number' && !('hash' in top[0])) });
     if (A.flush) A.flush(); return A
   }

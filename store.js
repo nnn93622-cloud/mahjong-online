@@ -13,17 +13,17 @@ function pub(u) { return { name: u.display, av: u.av, games: u.games, wins: u.wi
 const validGid = g => typeof g === 'string' && /^[a-f0-9]{16,40}$/.test(g);
 
 class FileStore {
-  constructor(dir) { this.kind = 'file'; this.f = path.join(dir, 'accounts.json'); this.dir = dir; this.d = { users: {}, tokens: {}, guests: {}, seq: 0 }; this.t = null }
+  constructor(dir) { this.kind = 'file'; this.f = path.join(dir, 'accounts.json'); this.dir = dir; this.d = { users: {}, tokens: {}, guests: {}, idents: {}, seq: 0 }; this.t = null }
   async init() {
     fs.mkdirSync(this.dir, { recursive: true }); try { this.d = JSON.parse(fs.readFileSync(this.f, 'utf8')) } catch (e) { }
-    this.d.guests = this.d.guests || {};
+    this.d.guests = this.d.guests || {}; this.d.idents = this.d.idents || {};
     for (const u of Object.values(this.d.users)) if (u.coins == null) u.coins = COINS.ACCT_START; // 既有帳號升級：補 5000 幣
     const old = Date.now() - 90 * 86400000; for (const g in this.d.guests) if (this.d.guests[g].at < old) delete this.d.guests[g];
   }
   save() { if (this.t) return; this.t = setTimeout(() => { this.t = null; const tmp = this.f + '.tmp'; fs.writeFileSync(tmp, JSON.stringify(this.d)); fs.renameSync(tmp, this.f) }, 300) }
   flush() { if (this.t) { clearTimeout(this.t); this.t = null; fs.writeFileSync(this.f, JSON.stringify(this.d)) } }
   async getByName(key) { return Object.values(this.d.users).find(u => u.key === key) || null }
-  async create(u) { u.id = ++this.d.seq; Object.assign(u, STAT0()); u.coins = COINS.ACCT_START; u.bonusAt = 0; this.d.users[u.id] = u; this.save(); return u }
+  async create(u) { u.id = ++this.d.seq; Object.assign(u, STAT0()); u.coins = COINS.ACCT_START; u.refillDay = ''; this.d.users[u.id] = u; this.save(); return u }
   async addToken(h, uid) { this.d.tokens[h] = { uid, at: Date.now() }; this.save() }
   async delToken(h) { delete this.d.tokens[h]; this.save() }
   async byTokenHash(h) { const t = this.d.tokens[h]; return t ? this.d.users[t.uid] || null : null }
@@ -32,12 +32,19 @@ class FileStore {
   async top(n) { return Object.values(this.d.users).filter(u => u.games > 0).sort((a, b) => b.score - a.score || b.wins - a.wins).slice(0, n) }
   async setAv(id, av) { const u = this.d.users[id]; if (u) { u.av = av; this.save() } }
   // ---- 遊戲幣：ref = {uid} 或 {gid}；回傳 {coins, bonusAt} ----
-  rec(ref) { if (ref.uid) { const u = this.d.users[ref.uid]; return u ? { get c() { return u.coins }, set c(v) { u.coins = v }, get b() { return u.bonusAt || 0 }, set b(v) { u.bonusAt = v } } : null }
-    let g = this.d.guests[ref.gid]; if (!g) g = this.d.guests[ref.gid] = { coins: COINS.GUEST_START, bonusAt: 0, at: Date.now() };
-    g.at = Date.now(); return { get c() { return g.coins }, set c(v) { g.coins = v }, get b() { return g.bonusAt }, set b(v) { g.bonusAt = v } } }
-  async getCoins(ref) { const r = this.rec(ref); return r ? { coins: r.c, bonusAt: r.b } : null }
+  rec(ref) { if (ref.uid) { const u = this.d.users[ref.uid]; return u ? { get c() { return u.coins }, set c(v) { u.coins = v }, get d() { return u.refillDay || '' }, set d(v) { u.refillDay = v } } : null }
+    let g = this.d.guests[ref.gid]; if (!g) g = this.d.guests[ref.gid] = { coins: COINS.GUEST_START, refillDay: '', at: Date.now() };
+    g.at = Date.now(); return { get c() { return g.coins }, set c(v) { g.coins = v }, get d() { return g.refillDay || '' }, set d(v) { g.refillDay = v } } }
+  async getCoins(ref) { const r = this.rec(ref); return r ? { coins: r.c, day: r.d } : null }
+  // 每晚 12 點補足：同一個台北日期只做一次；低於 1000 補到剛好 1000，高於 1000 不動
+  async daily(ref, today) { const r = this.rec(ref); if (!r) return null; const before = r.c, x = COINS.dailyTopUp(r.c, r.d, today); if (r.d !== today || x.topped) { r.c = x.coins; r.d = today; this.save() } return { coins: x.coins, before, topped: x.topped } }
+  async dailyAll(today) { let n = 0, tot = 0; const one = o => { tot++; const x = COINS.dailyTopUp(o.coins, o.refillDay || '', today); if (x.topped) { o.coins = x.coins; n++ } o.refillDay = today }; Object.values(this.d.users).forEach(one); Object.values(this.d.guests).forEach(one); this.save(); return { topped: n, total: tot } }
+  // ---- 第三方登入身分（Google／Apple）----
+  async identGet(provider, pid) { return this.d.idents[provider + ':' + pid] || null }
+  async identAdd(provider, pid, uid, email) { const k = provider + ':' + pid; if (!this.d.idents[k]) { this.d.idents[k] = { uid, email: email || null }; this.save() } }
+  async identByEmail(email) { const e = Object.values(this.d.idents).find(x => x.email && x.email === email); return e || null }
   async addCoins(ref, delta) { const r = this.rec(ref); if (!r) return null; const before = r.c; r.c = Math.max(0, before + delta); this.save(); return { before, after: r.c } }
-  async setCoins(ref, coins, bonusAt) { const r = this.rec(ref); if (!r) return; r.c = coins; if (bonusAt != null) r.b = bonusAt; this.save() }
+  async setCoins(ref, coins) { const r = this.rec(ref); if (!r) return; r.c = coins; this.save() }
 }
 
 class PgStore {
@@ -48,12 +55,15 @@ class PgStore {
       games INT NOT NULL DEFAULT 0, wins INT NOT NULL DEFAULT 0, zimo INT NOT NULL DEFAULT 0, deal_ins INT NOT NULL DEFAULT 0, tai INT NOT NULL DEFAULT 0, score INT NOT NULL DEFAULT 0, created TIMESTAMPTZ NOT NULL DEFAULT now())`);
     await this.migrate();
     await this.q(`CREATE TABLE IF NOT EXISTS mj_guests (gid TEXT PRIMARY KEY, coins INT NOT NULL DEFAULT 1000, bonus_at BIGINT NOT NULL DEFAULT 0, updated TIMESTAMPTZ NOT NULL DEFAULT now())`);
+    await this.q(`ALTER TABLE mj_guests ADD COLUMN IF NOT EXISTS refill_day TEXT NOT NULL DEFAULT ''`);
     await this.q(`DELETE FROM mj_guests WHERE updated < now() - interval '90 days'`);
+    await this.q(`CREATE TABLE IF NOT EXISTS mj_idents (provider TEXT NOT NULL, pid TEXT NOT NULL, uid INT NOT NULL REFERENCES mj_users(id) ON DELETE CASCADE, email TEXT, created TIMESTAMPTZ NOT NULL DEFAULT now(), PRIMARY KEY (provider, pid))`);
     await this.q(`CREATE TABLE IF NOT EXISTS mj_tokens (h TEXT PRIMARY KEY, uid INT NOT NULL REFERENCES mj_users(id) ON DELETE CASCADE, created TIMESTAMPTZ NOT NULL DEFAULT now())`);
   }
   async migrate() { // 舊版資料表升級：既有帳號自動補 5000 幣
     await this.q('ALTER TABLE mj_users ADD COLUMN IF NOT EXISTS coins INT NOT NULL DEFAULT 5000');
-    await this.q('ALTER TABLE mj_users ADD COLUMN IF NOT EXISTS bonus_at BIGINT NOT NULL DEFAULT 0')
+    await this.q('ALTER TABLE mj_users ADD COLUMN IF NOT EXISTS bonus_at BIGINT NOT NULL DEFAULT 0');
+    await this.q(`ALTER TABLE mj_users ADD COLUMN IF NOT EXISTS refill_day TEXT NOT NULL DEFAULT ''`)
   }
   row(r) { return r ? { id: r.id, key: r.key, display: r.display, salt: r.salt, hash: r.hash, av: r.av, games: r.games, wins: r.wins, zimo: r.zimo, dealIns: r.deal_ins, tai: r.tai, score: r.score, coins: r.coins } : null }
   async getByName(key) { return this.row((await this.q('SELECT * FROM mj_users WHERE key=$1', [key])).rows[0]) }
@@ -67,9 +77,9 @@ class PgStore {
   async setAv(id, av) { await this.q('UPDATE mj_users SET av=$2 WHERE id=$1', [id, av]) }
   // ---- 遊戲幣（樂觀鎖：UPDATE ... WHERE coins=舊值，失敗就重試）----
   async getCoins(ref) {
-    if (ref.uid) { const r = (await this.q('SELECT coins, bonus_at FROM mj_users WHERE id=$1', [ref.uid])).rows[0]; return r ? { coins: r.coins, bonusAt: +r.bonus_at } : null }
+    if (ref.uid) { const r = (await this.q('SELECT coins, refill_day FROM mj_users WHERE id=$1', [ref.uid])).rows[0]; return r ? { coins: r.coins, day: r.refill_day || '' } : null }
     await this.q('INSERT INTO mj_guests (gid) VALUES ($1) ON CONFLICT (gid) DO NOTHING', [ref.gid]);
-    const r = (await this.q('SELECT coins, bonus_at FROM mj_guests WHERE gid=$1', [ref.gid])).rows[0]; return { coins: r.coins, bonusAt: +r.bonus_at }
+    const r = (await this.q('SELECT coins, refill_day FROM mj_guests WHERE gid=$1', [ref.gid])).rows[0]; return { coins: r.coins, day: r.refill_day || '' }
   }
   async addCoins(ref, delta) {
     for (let i = 0; i < 5; i++) {
@@ -79,10 +89,34 @@ class PgStore {
     }
     throw new Error('coins busy')
   }
-  async setCoins(ref, coins, bonusAt) {
-    if (ref.uid) await this.q('UPDATE mj_users SET coins=$2, bonus_at=COALESCE($3, bonus_at) WHERE id=$1', [ref.uid, coins, bonusAt ?? null]);
-    else await this.q('UPDATE mj_guests SET coins=$2, bonus_at=COALESCE($3, bonus_at), updated=now() WHERE gid=$1', [ref.gid, coins, bonusAt ?? null])
+  async setCoins(ref, coins) {
+    if (ref.uid) await this.q('UPDATE mj_users SET coins=$2 WHERE id=$1', [ref.uid, coins]);
+    else await this.q('UPDATE mj_guests SET coins=$2, updated=now() WHERE gid=$1', [ref.gid, coins])
   }
+  // 每晚 12 點補足（樂觀鎖；同一個台北日期只做一次）
+  async daily(ref, today) {
+    for (let i = 0; i < 5; i++) {
+      const cur = await this.getCoins(ref); if (!cur) return null;
+      const x = COINS.dailyTopUp(cur.coins, cur.day, today); if (cur.day === today) return { coins: cur.coins, before: cur.coins, topped: false };
+      const r = ref.uid ? await this.q('UPDATE mj_users SET coins=$2, refill_day=$3 WHERE id=$1 AND coins=$4 AND refill_day=$5', [ref.uid, x.coins, today, cur.coins, cur.day])
+        : await this.q('UPDATE mj_guests SET coins=$2, refill_day=$3, updated=now() WHERE gid=$1 AND coins=$4 AND refill_day=$5', [ref.gid, x.coins, today, cur.coins, cur.day]);
+      if (r.rowCount === 1) return { coins: x.coins, before: cur.coins, topped: x.topped }
+    }
+    throw new Error('daily busy')
+  }
+  async dailyAll(today) {
+    const F = COINS.DAILY_FLOOR; let topped = 0, total = 0;
+    for (const t of ['mj_users', 'mj_guests']) {
+      const a = await this.q(`UPDATE ${t} SET coins=$2, refill_day=$1 WHERE refill_day<>$1 AND coins<$2`, [today, F]);
+      const b = await this.q(`UPDATE ${t} SET refill_day=$1 WHERE refill_day<>$1`, [today]);
+      topped += a.rowCount || 0; total += (a.rowCount || 0) + (b.rowCount || 0)
+    }
+    return { topped, total }
+  }
+  // ---- 第三方登入身分 ----
+  async identGet(provider, pid) { const r = (await this.q('SELECT uid, email FROM mj_idents WHERE provider=$1 AND pid=$2', [provider, pid])).rows[0]; return r ? { uid: r.uid, email: r.email } : null }
+  async identAdd(provider, pid, uid, email) { await this.q('INSERT INTO mj_idents (provider,pid,uid,email) VALUES ($1,$2,$3,$4) ON CONFLICT (provider,pid) DO NOTHING', [provider, pid, uid, email || null]) }
+  async identByEmail(email) { const r = (await this.q('SELECT uid, email FROM mj_idents WHERE email=$1 LIMIT 1', [email])).rows[0]; return r ? { uid: r.uid, email: r.email } : null }
   flush() { }
 }
 
@@ -119,14 +153,25 @@ class Accounts {
     const r = this.ref(x); if (!r || !delta) return null;
     return this.db.addCoins(r, delta)
   }
-  // 餘額不足最低場時的免費補給：訪客補回 1000；會員每 24 小時一次 +1000
-  async refill(x, now = Date.now()) {
-    const r = this.ref(x); if (!r) return { ok: false, msg: '無法補給' }; const w = await this.db.getCoins(r); if (!w) return { ok: false, msg: '無法補給' };
-    if (!COINS.canRefill(w.coins)) return { ok: false, coins: w.coins, msg: `餘額還夠玩，低於 ${COINS.REFILL_BELOW} 幣才能領補給` };
-    if (r.gid) { await this.db.setCoins(r, COINS.GUEST_REFILL, now); return { ok: true, coins: COINS.GUEST_REFILL, msg: `已補給到 ${COINS.GUEST_REFILL} 幣` } }
-    const left = w.bonusAt + COINS.ACCT_BONUS_MS - now;
-    if (left > 0) return { ok: false, coins: w.coins, wait: left, msg: `今天的救濟金已領過，約 ${Math.ceil(left / 3600000)} 小時後可再領` };
-    await this.db.setCoins(r, w.coins + COINS.ACCT_BONUS, now); return { ok: true, coins: w.coins + COINS.ACCT_BONUS, msg: `領取每日救濟金 +${COINS.ACCT_BONUS} 幣` }
+  // 每晚 12 點（台北）自動補足到 1000：第一次讀取錢包時依「上次補足的台北日期」懶補，醒著時另有定時工作（dailyAll）
+  async daily(x, now = Date.now()) { const r = this.ref(x); if (!r) return null; return this.db.daily(r, COINS.taipeiDay(now)) }
+  async wallet(x, now = Date.now()) { const d = await this.daily(x, now); return d ? d.coins : null }
+  async dailyAll(now = Date.now()) { return this.db.dailyAll(COINS.taipeiDay(now)) }
+  // ---- Google／Apple 登入：同一個 provider id（或同一個已驗證 email）回到同一個帳號；新人同樣 5000 幣 ----
+  async oauthLogin({ provider, pid, email, emailVerified, name, av = 0 }) {
+    if (!/^(google|apple)$/.test(provider) || typeof pid !== 'string' || !pid) throw new Error('登入資料不完整');
+    const mail = emailVerified && typeof email === 'string' && email.includes('@') ? email.toLowerCase() : null;
+    let u = null, isNew = false; const id = await this.db.identGet(provider, pid);
+    if (id) u = await this.db.byId(id.uid);
+    if (!u && mail) { const e = await this.db.identByEmail(mail); if (e) { u = await this.db.byId(e.uid); if (u) await this.db.identAdd(provider, pid, u.id, mail) } }
+    if (!u) {
+      let base = cleanName(name) || cleanName((mail || '').split('@')[0]); if (base.length < 2) base = '玩家';
+      let display = base; for (let i = 0; i < 30; i++) { if (!(await this.db.getByName(display.toLowerCase()))) break; display = base.slice(0, 6) + String(1000 + crypto.randomInt(9000)) }
+      const salt = crypto.randomBytes(16).toString('hex'), hash = (await hashPw(crypto.randomBytes(32).toString('hex'), salt)); // 隨機密碼：這種帳號只能用 Google／Apple 登入
+      u = await this.db.create({ key: display.toLowerCase(), display, salt, hash, av: Math.abs(av | 0) % 12 }); isNew = true;
+      await this.db.identAdd(provider, pid, u.id, mail)
+    }
+    return { user: u, token: await this.newToken(u.id), isNew }
   }
   flush() { this.db.flush() }
 }

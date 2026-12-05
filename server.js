@@ -5,6 +5,9 @@ const { WebSocketServer } = require('ws');
 const { Game, Aborted } = require('./engine');
 const { Accounts, pub, validGid } = require('./store');
 const COINS = require('./coins');
+const { Verifier, configFromEnv, publicConfig } = require('./oauth');
+const OAUTH = configFromEnv(); // GOOGLE_CLIENT_ID / APPLE_CLIENT_ID 沒設＝該登入方式「尚未開通」
+const verifier = new Verifier(OAUTH, process.env.MJ_OAUTH_TEST_JWKS ? { fetchJson: async url => JSON.parse(fs.readFileSync(process.env.MJ_OAUTH_TEST_JWKS, 'utf8'))[/apple/.test(url) ? 'apple' : 'google'] } : {}); // MJ_OAUTH_TEST_JWKS 僅供自動化測試
 let accounts = new Accounts();
 const PORT = +process.env.PORT || 18780, SPEED = process.env.SPEED != null ? +process.env.SPEED : 1;
 const PUB = path.join(__dirname, 'public');
@@ -18,6 +21,7 @@ function serve(req, res) {
     accounts.top(50).then(top => { res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' }); res.end(JSON.stringify({ store: accounts.kind, top })) })
       .catch(e => { console.error('leaderboard', e.message); res.writeHead(500); res.end('{"error":"db"}') }); return
   }
+  if (u === '/api/config') { res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }); return res.end(JSON.stringify({ oauth: publicConfig(OAUTH) })) }
   if (u === '/leaderboard') u = '/leaderboard.html';
   if (u === '/' ) u = '/index.html';
   if (u === '/CREDITS.md') { const b = fs.readFileSync(path.join(__dirname, 'CREDITS.md')); res.writeHead(200, { 'Content-Type': TYPES['.md'] }); return res.end(b) }
@@ -146,8 +150,8 @@ const coinRef = s => s.uid ? { uid: s.uid } : s.gid ? { gid: s.gid } : null;
 async function sendWallet(s, extra) {
   try {
     const ref = coinRef(s); if (!ref) return send(s.ws, { k: 'wallet', coins: null, tiers: COINS.TIERS, ...extra });
-    const coins = await accounts.coins(ref);
-    send(s.ws, { k: 'wallet', coins, guest: !s.uid, tiers: COINS.TIERS, refillBelow: COINS.REFILL_BELOW, ...extra })
+    const d = await accounts.daily(ref), coins = d ? d.coins : null; // 讀取時順便做「每晚 12 點補足」（伺服器睡著時漏掉的也會補）
+    send(s.ws, { k: 'wallet', coins, guest: !s.uid, tiers: COINS.TIERS, dailyFloor: COINS.DAILY_FLOOR, minEntry: COINS.MIN_ENTRY, nextRefillMs: COINS.msToNextMidnight(Date.now()), ...(d && d.topped ? { topped: { before: d.before, after: d.coins } } : {}), ...extra })
   } catch (e) { console.error('wallet', e.message) }
 }
 async function checkBroke(r, s) { // 每局結束按「下一局」後：餘額低於場館入場門檻 → 由電腦接手座位，回大廳
@@ -197,7 +201,21 @@ wss.on('connection', (ws, req) => {
     }
     if (m.k === 'logout') { accounts.logout(m.atok).catch(() => { }); s.uid = null; const r = s.code && rooms.get(s.code); if (r && !r.started) { const i = seatOf(r, s.token); if (i >= 0) r.seats[i].uid = null; roomBroadcast(r) } send(ws, { k: 'acct', user: null }); return sendWallet(s) }
     if (m.k === 'me') return sendAcct(s);
-    if (m.k === 'refill') { const ref = coinRef(s); if (!ref) return; return accounts.refill(ref).then(rs => sendWallet(s, { refill: rs })).catch(e => console.error('refill', e.message)) }
+    if (m.k === 'authnonce') { // Google／Apple 登入用的一次性 nonce（10 分鐘內有效、只能用一次）
+      if (authLimited(ws.ip)) return send(ws, { k: 'acctErr', m: '嘗試太多次，請一分鐘後再試' });
+      s.nonces = (s.nonces || []).filter(n => n.exp > Date.now()).slice(-4); const n = crypto.randomBytes(16).toString('hex'); s.nonces.push({ n, exp: Date.now() + 600000 });
+      return send(ws, { k: 'authnonce', nonce: n, oauth: publicConfig(OAUTH) })
+    }
+    if (m.k === 'oauth') {
+      if (authLimited(ws.ip)) return send(ws, { k: 'acctErr', m: '嘗試太多次，請一分鐘後再試' });
+      const prov = m.provider === 'google' || m.provider === 'apple' ? m.provider : null, nn = typeof m.nonce === 'string' ? (s.nonces || []).find(x => x.n === m.nonce && x.exp > Date.now()) : null;
+      if (!prov || !nn) return send(ws, { k: 'acctErr', m: '登入逾時，請重新點一次登入按鈕', retry: 1 });
+      s.nonces = s.nonces.filter(x => x !== nn); // 一次性
+      verifier.verify(prov, m.token, nn.n).then(id => accounts.oauthLogin({ ...id, name: id.name || (prov === 'apple' ? String(m.name || '') : ''), av: s.av }))
+        .then(({ user, token, isNew }) => { applyUser(s, user); sendAcct(s, token); if (isNew) send(ws, { k: 'toast', m: `歡迎加入！已送你 ${COINS.ACCT_START} 枚遊戲幣` }) })
+        .catch(e => { console.error('oauth', prov, e.message); send(ws, { k: 'acctErr', m: /登入|驗證|開通|過期/.test(e.message) ? e.message : '伺服器忙碌，請稍後再試', retry: 1 }) });
+      return
+    }
     if (m.k === 'profile' || m.k === 'create' || m.k === 'join' || m.k === 'play') { if (m.name != null && !s.uid) s.name = clean(m.name, 8) || s.name; if (m.av != null) { s.av = Math.abs(m.av | 0) % 12; if (s.uid) accounts.setAv(s.uid, s.av).catch(() => { }) } }
     if (m.k === 'create') {
       if (s.code && rooms.has(s.code)) leaveRoom(s);
@@ -206,7 +224,7 @@ wss.on('connection', (ws, req) => {
     if (m.k === 'play') { // 場館快速配對：進同級的公開桌，等不到人就由電腦補位
       const t = COINS.tierOf(m.tier); if (!t) return;
       const ref = coinRef(s); if (!ref) return send(ws, { k: 'err', m: '請重新整理頁面後再試' });
-      accounts.coins(ref).then(bal => {
+      accounts.wallet(ref).then(bal => {
         if (bal == null) return send(ws, { k: 'err', m: '讀不到遊戲幣，請稍後再試' });
         if (!COINS.canEnter(bal, t)) { sendWallet(s); return send(ws, { k: 'err', m: `「${t.name}」需要 ${t.min} 幣才能入場，你還差 ${COINS.need(bal, t)} 幣` }) }
         if (!s.ws || s.ws.readyState !== 1) return;
@@ -258,8 +276,18 @@ setInterval(() => {
 }, 15000);
 srv.on('error', e => { console.error('server error', e); process.exit(1) });
 const HOST = process.env.HOST || '0.0.0.0';
+// 每晚 12 點（台北）自動補足：醒著時每 20 秒看一次日期有沒有換；啟動時也補做一次（Render 免費版會休眠）
+let lastDailyDay = null;
+async function dailyJob() {
+  const day = COINS.taipeiDay(Date.now()); if (day === lastDailyDay) return; lastDailyDay = day;
+  try {
+    const r = await accounts.dailyAll(); console.log('daily refill', day, JSON.stringify(r));
+    for (const s of sessions.values()) if (s.ws && s.ws.readyState === 1 && !s.code) sendWallet(s) // 在大廳的人立刻看到餘額更新
+  } catch (e) { lastDailyDay = null; console.error('daily refill failed', e.message) }
+}
+setInterval(dailyJob, 20000);
 accounts.init().catch(e => { console.error('account store init failed, falling back to file store:', e.message); accounts = new Accounts({ url: '' }); return accounts.init() })
-  .then(() => srv.listen(PORT, HOST, () => console.log(new Date().toISOString(), `listening http://${HOST}:${PORT}`, 'speed', SPEED, 'store', accounts.kind)));
+  .then(() => dailyJob()).then(() => srv.listen(PORT, HOST, () => console.log(new Date().toISOString(), `listening http://${HOST}:${PORT}`, 'speed', SPEED, 'store', accounts.kind)));
 // 優雅關機：Render 重新部署／休眠前會送 SIGTERM（預設 30 秒後才 SIGKILL）
 function shutdown(sig) {
   if (shuttingDown) return; shuttingDown = true;

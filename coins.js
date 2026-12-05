@@ -17,13 +17,20 @@ const TIERS = [
   { id: 3, name: '老城會所', sub: '木牆銅燈，老手局', base: 500, tai: 100, min: 10000, img: 'assets/venues/v3.jpg' },
   { id: 4, name: '雲頂貴賓廳', sub: '高樓夜景，豪客局', base: 1000, tai: 200, min: 30000, img: 'assets/venues/v4.jpg' }
 ];
-const REFILL_BELOW = TIERS[0].min; // 低於第一級入場門檻才能領補給；訪客補回 1000，仍進得了第 1 級
-const GUEST_REFILL = GUEST_START;
-const ACCT_BONUS = 1000, ACCT_BONUS_MS = 24 * 3600 * 1000;
+// 每晚 12 點（台北時間）自動補足：餘額低於 1000 的人補到剛好 1000；高於 1000 不動。
+// 伺服器可能休眠，所以「第一次讀到錢包時」會依「上次補足的台北日期」補做（懶補），醒著時另有定時工作。
+const DAILY_FLOOR = 1000, TZ_OFFSET_MS = 8 * 3600 * 1000;
+const MIN_ENTRY = TIERS[0].min; // 低於這個數連最低場都進不去（要等補足）
+const taipeiDay = ms => new Date(ms + TZ_OFFSET_MS).toISOString().slice(0, 10); // 'YYYY-MM-DD'（台北）
+const msToNextMidnight = ms => { const d = new Date(ms + TZ_OFFSET_MS); return Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() + 1) - (ms + TZ_OFFSET_MS) };
+// 純計算：lastDay 為上次補足的台北日期（空＝從沒補過）。同一天只會補一次（冪等）。
+function dailyTopUp(coins, lastDay, today) {
+  if (lastDay === today) return { coins, day: today, topped: false };
+  return coins < DAILY_FLOOR ? { coins: DAILY_FLOOR, day: today, topped: true } : { coins, day: today, topped: false };
+}
 const tierOf = id => TIERS.find(t => t.id === (id | 0)) || null;
 const need = (bal, t) => Math.max(0, t.min - bal);
 const canEnter = (bal, t) => !!t && bal >= t.min;
-const canRefill = (bal) => bal < REFILL_BELOW;
 const taiOf = res => TAI_FROM_ENGINE ? (res.tai | 0) + (res.dealerTai | 0) : 0;
 const payOf = (t, taiN) => t.base + (taiN | 0) * t.tai;
 const isRon = how => how === '榮胡' || how === '搶槓' || how === '七搶一';
@@ -51,4 +58,4 @@ function settleTable(bals, res, t) {
   return { tai, dealerTai: draw ? 0 : (res.dealerTai | 0), pay, base: t.base, perTai: t.tai, howKind, how: draw ? '流局' : res.how, w: draw ? -1 : res.w, from: draw ? -1 : (res.from ?? -1), raw, applied, capped, balsAfter, payers, formula: `${t.base} + ${tai}×${t.tai} = ${pay}` };
 }
 
-module.exports = { TAI_FROM_ENGINE, GUEST_START, ACCT_START, TIERS, REFILL_BELOW, GUEST_REFILL, ACCT_BONUS, ACCT_BONUS_MS, tierOf, need, canEnter, canRefill, taiOf, payOf, isRon, settleTable };
+module.exports = { TAI_FROM_ENGINE, GUEST_START, ACCT_START, TIERS, DAILY_FLOOR, MIN_ENTRY, taipeiDay, msToNextMidnight, dailyTopUp, tierOf, need, canEnter, taiOf, payOf, isRon, settleTable };

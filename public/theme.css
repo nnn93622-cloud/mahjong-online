@@ -215,7 +215,13 @@ input[type=checkbox]{accent-color:#4a9a74;width:20px;height:20px;padding:0}
 .vn-go{position:absolute;right:10px;top:66px;z-index:3;display:flex;align-items:center;gap:5px;padding:6px 12px;border-radius:10px;font-size:13px;font-weight:900;letter-spacing:1px;color:#1b1204;background:linear-gradient(color-mix(in srgb,var(--ac) 60%,#fff),var(--ac));box-shadow:0 4px 0 color-mix(in srgb,var(--ac) 40%,#000),0 8px 16px #0009}
 .vn.on:hover .vn-go{filter:brightness(1.1)}
 .refill{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:12px 14px;border-radius:14px;background:#f2c14e12;border:1px dashed #f2c14e88;font-size:13px;color:#ffe9a3}
-.refill b{color:#fff}.refill .btn{padding:8px 16px;font-size:13px}
+.refill b{color:#fff}.refill{background:#ffffff08;border:1px dashed #ffffff22;color:var(--mute);font-size:12.5px}.refill.low{background:#f2c14e12;border-color:#f2c14e88;color:#ffe9a3;font-size:13px}
+.social{display:flex;flex-direction:column;gap:10px;margin:14px 0 4px;min-height:98px}.soc-slot{display:flex;justify-content:center;min-height:44px}.soc-load{opacity:.6;font-size:13px;text-align:center;padding:30px 0}
+.soc-btn{display:flex;align-items:center;justify-content:center;gap:10px;width:100%;max-width:320px;height:44px;border-radius:6px;font:600 15px/1 system-ui,-apple-system,'Segoe UI',Roboto,sans-serif;cursor:pointer;border:1px solid #dadce0;box-shadow:none;position:relative}
+.soc-btn.google{background:#fff;color:#3c4043}.soc-btn.apple{background:#000;color:#fff;border-color:#fff3}
+.soc-btn em{position:absolute;right:10px;font-style:normal;font-size:11px;font-weight:700;padding:3px 7px;border-radius:999px;background:#0001;color:inherit;opacity:.85}.soc-btn.apple em{background:#fff2}
+.soc-btn:disabled{opacity:.55;cursor:not-allowed;filter:grayscale(.15)}
+.or{display:flex;align-items:center;gap:10px;margin:10px 0 4px;font-size:12px;color:var(--mute)}.or i{flex:1;height:1px;background:#ffffff26;display:block}.or span{flex:none}
 .coin-note{margin:0;font-size:11.5px;color:var(--mute);text-align:center;position:relative}
 #hCoin{padding:0 12px;border-radius:999px;background:#1b2a12e0;border:1px solid #f2c14e66;color:#ffe9a3;font-weight:800}
 #hCoin:empty{display:none}

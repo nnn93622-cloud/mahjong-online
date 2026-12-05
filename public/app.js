@@ -43,7 +43,7 @@ const SND = {
 // ===== 狀態 =====
 let acct = null, atok = LS.get('mj2_atok');
 const GID = (() => { let g = LS.get('mj2_gid'); if (!/^[a-f0-9]{32}$/.test(g || '')) { g = [...crypto.getRandomValues(new Uint8Array(16))].map(b => b.toString(16).padStart(2, '0')).join(''); LS.set('mj2_gid', g) } return g })();
-let W = { coins: null, tiers: [], guest: true, refillBelow: 100 }; // 遊戲幣（虛擬點數；伺服器為準）
+let W = { coins: null, tiers: [], guest: true, minEntry: 200, dailyFloor: 1000 }; // 遊戲幣（虛擬點數；伺服器為準）
 const fmt = n => Number(n).toLocaleString('en-US');
 const INV = (() => { const q = new URLSearchParams(location.search); return (q.get('room') || q.get('r') || '').replace(/\D/g, '').slice(0, 6) })();
 let invTried = false;
@@ -86,8 +86,10 @@ function onMsg(m) {
     if (acct) { me.name = acct.name; me.av = acct.av; LS.set('mj2_av', String(acct.av)); if ($('#dlg').dataset.kind === 'auth') closeDlg() }
     renderAcct(); if (screen === 'lobby') initLobby()
   }
-  else if (m.k === 'acctErr') { const e = $('#authErr'); if (e) e.textContent = m.m; else toast(m.m) }
-  else if (m.k === 'wallet') { W = { ...W, ...m }; if (m.refill) toast(m.refill.msg, 3500); renderWallet() }
+  else if (m.k === 'acctErr') { const e = $('#authErr'); if (e) e.textContent = m.m; else toast(m.m); if (m.retry && $('#social')) send({ k: 'authnonce' }) }
+  else if (m.k === 'wallet') { W = { ...W, ...m, _at: Date.now() }; if (m.topped) toast(`🌙 每晚 12 點自動補足：${fmt(m.topped.before)} → ${fmt(m.topped.after)} 幣`, 4500); renderWallet() }
+  else if (m.k === 'toast') toast(m.m, 4000)
+  else if (m.k === 'authnonce') { OA.nonce = m.nonce; OA.cfg = m.oauth; socialSetup() }
   else if (m.k === 'broke') toast(m.m, 6000)
   else if (m.k === 'restart') toast(m.m || '伺服器重新啟動中…', 0)
 }
@@ -130,12 +132,15 @@ function renderWallet() {
       ${lock ? '' : `<span class="vn-go">入座 <svg viewBox="0 0 24 24" width="13" height="13" fill="currentColor"><path d="M8 5v14l11-7z"/></svg></span>`}</button>`
   }).join('');
   const rf = $('#refillBox'); if (rf) {
-    const show = bal != null && bal < (W.refillBelow || 100); rf.classList.toggle('hide', !show);
-    if (show) rf.innerHTML = `<span>餘額剩 <b>${fmt(bal)}</b> 幣，連最低場都進不去了</span><button class="btn gold" id="bRefill">${W.guest ? '免費補回 1,000 幣' : '領每日救濟金 +1,000'}</button>`
+    const floor = W.dailyFloor || 1000, low = bal != null && bal < (W.minEntry || 200);
+    const left = Math.max(0, (W.nextRefillMs || 0) - (Date.now() - (W._at || Date.now()))), hh = Math.floor(left / 3600000), mm = Math.ceil((left % 3600000) / 60000);
+    rf.classList.remove('hide'); rf.classList.toggle('low', low);
+    rf.innerHTML = low ? `<span>🌙 餘額剩 <b>${fmt(bal)}</b> 幣，暫時進不了場。<b>每晚 12 點自動補足到 ${fmt(floor)} 幣</b>（還有約 ${hh ? hh + ' 小時 ' : ''}${mm} 分）</span>`
+      : `<span>🌙 每晚 12 點（台北時間）自動補足到 <b>${fmt(floor)}</b> 幣；不足 ${fmt(floor)} 才補，超過不扣</span>`
   }
 }
 document.addEventListener('click', e => {
-  if (e.target.closest('#bRefill')) { SND.init(); SND.click(); send({ k: 'refill' }); return }
+  if (e.target.closest('#bApple') && !e.target.closest('#bApple').disabled) { SND.init(); return appleSignIn() }
   const c = e.target.closest('.vn'); if (!c) return; SND.init(); SND.click();
   const t = (W.tiers || []).find(x => x.id === +c.dataset.t); if (!t) return;
   if (W.coins == null || W.coins < t.min) { toast(W.coins == null ? '遊戲幣讀取中，請稍候' : `「${t.name}」要 ${fmt(t.min)} 幣才能入座，你還差 ${fmt(t.min - W.coins)} 幣`); return }
@@ -143,10 +148,37 @@ document.addEventListener('click', e => {
 });
 function openDlg(kind, html) { const d = $('#dlg'); d.dataset.kind = kind; $('#dlgBody').innerHTML = html; d.classList.remove('hide') }
 function closeDlg() { const d = $('#dlg'); d.classList.add('hide'); d.dataset.kind = '' }
+// ===== Google／Apple 登入 =====
+const OA = { nonce: null, cfg: null, apple: null };
+const GLOGO = '<svg viewBox="0 0 48 48" width="18" height="18" aria-hidden="true"><path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"/><path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"/><path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"/><path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"/></svg>';
+const ALOGO = '<svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true"><path d="M16.37 12.6c-.03-2.9 2.37-4.3 2.48-4.37-1.35-1.97-3.45-2.24-4.2-2.27-1.78-.18-3.49 1.05-4.4 1.05-.9 0-2.3-1.03-3.79-1-1.95.03-3.75 1.13-4.75 2.88-2.02 3.51-.52 8.7 1.45 11.55.96 1.4 2.11 2.96 3.62 2.9 1.45-.06 2-.94 3.75-.94s2.25.94 3.78.91c1.56-.03 2.55-1.42 3.5-2.83 1.1-1.62 1.56-3.19 1.58-3.27-.03-.01-3.02-1.16-3.05-4.61zM13.5 4.1c.8-.97 1.34-2.3 1.19-3.64-1.15.05-2.54.77-3.37 1.73-.74.85-1.39 2.22-1.21 3.53 1.28.1 2.59-.65 3.39-1.62z"/></svg>';
+const loaded = {};
+const loadScript = src => loaded[src] || (loaded[src] = new Promise((ok, no) => { const s = document.createElement('script'); s.src = src; s.async = true; s.onload = ok; s.onerror = () => { delete loaded[src]; no(new Error('load')) }; document.head.appendChild(s) }));
+const socBtn = (cls, id, logo, label, note) => `<button type="button" class="soc-btn ${cls}" id="${id}" disabled aria-disabled="true">${logo}<span>${label}</span>${note ? `<em>${note}</em>` : ''}</button>`;
+function socialSetup() {
+  const box = $('#social'); if (!box || !OA.nonce) return; const c = OA.cfg || {};
+  box.innerHTML = `<div id="gSlot" class="soc-slot">${c.google ? '' : socBtn('google', 'bGoogleOff', GLOGO, '使用 Google 帳號登入', '尚未開通')}</div><div id="aSlot" class="soc-slot">${c.apple ? `<button type="button" class="soc-btn apple" id="bApple">${ALOGO}<span>使用 Apple 登入</span></button>` : socBtn('apple', 'bAppleOff', ALOGO, '使用 Apple 登入', '尚未開通')}</div>`;
+  if (c.google) loadScript('https://accounts.google.com/gsi/client').then(() => {
+    google.accounts.id.initialize({ client_id: c.google.clientId, nonce: OA.nonce, callback: r => r && r.credential && oauthSend('google', r.credential), use_fedcm_for_prompt: true });
+    const g = $('#gSlot'); if (g) google.accounts.id.renderButton(g, { type: 'standard', theme: 'outline', size: 'large', text: 'continue_with', shape: 'rectangular', logo_alignment: 'left', locale: 'zh_TW', width: Math.min(320, g.clientWidth || 300) })
+  }).catch(() => { const g = $('#gSlot'); if (g) g.innerHTML = socBtn('google', 'bGoogleOff', GLOGO, '使用 Google 帳號登入', '載入失敗') });
+  if (c.apple) loadScript('https://appleid.cdn-apple.com/appleauth/static/jsapi/appleid/1/zh_TW/appleid.auth.js').then(() => {
+    AppleID.auth.init({ clientId: c.apple.clientId, scope: 'name email', redirectURI: c.apple.redirectURI || location.origin + '/', state: 'mj', nonce: OA.nonce, usePopup: true }); OA.apple = true
+  }).catch(() => { const a = $('#aSlot'); if (a) a.innerHTML = socBtn('apple', 'bAppleOff', ALOGO, '使用 Apple 登入', '載入失敗') })
+}
+async function appleSignIn() {
+  if (!OA.apple || !window.AppleID) return toast('Apple 登入還在載入，請稍候再試');
+  try {
+    const r = await AppleID.auth.signIn(); const nm = r.user && r.user.name ? [r.user.name.lastName, r.user.name.firstName].filter(Boolean).join('') : '';
+    if (r && r.authorization && r.authorization.id_token) oauthSend('apple', r.authorization.id_token, nm)
+  } catch (e) { if (e && e.error && !/popup_closed|user_cancelled/.test(e.error)) { const x = $('#authErr'); if (x) x.textContent = 'Apple 登入失敗，請再試一次' } send({ k: 'authnonce' }) }
+}
+function oauthSend(provider, token, name) { const x = $('#authErr'); if (x) x.textContent = '登入中…'; send({ k: 'oauth', provider, token, nonce: OA.nonce, name }) }
 function authDlg() {
-  openDlg('auth', `<h3>登入／註冊</h3><label>帳號名稱（2–10 字）</label><input id="aName" maxlength="10" autocomplete="username" value="${esc(me.name)}"><label>密碼（至少 6 字）</label><input id="aPw" type="password" maxlength="64" autocomplete="current-password">
-    <div class="row c"><button class="btn gold" id="bLogin">登入</button><button class="btn green" id="bReg">註冊新帳號</button></div><div id="authErr" class="err"></div><small style="opacity:.7">登入後會記錄局數、胡牌、自摸、放槍、台數，並上排行榜。密碼經加密雜湊儲存。</small><button class="btn ghost" data-x="close">取消</button>`);
-  $('#aName').focus()
+  OA.nonce = null; OA.apple = null;
+  openDlg('auth', `<h3>登入／註冊</h3><div id="social" class="social"><div class="soc-load">載入登入選項…</div></div><div class="or"><i></i><span>或用帳號密碼</span><i></i></div><label>帳號名稱（2–10 字）</label><input id="aName" maxlength="10" autocomplete="username" value="${esc(me.name)}"><label>密碼（至少 6 字）</label><input id="aPw" type="password" maxlength="64" autocomplete="current-password">
+    <div class="row c"><button class="btn gold" id="bLogin">登入</button><button class="btn green" id="bReg">註冊新帳號</button></div><div id="authErr" class="err"></div><small style="opacity:.7">新註冊（含 Google／Apple）送 5,000 幣。登入後會記錄局數、胡牌、自摸、放槍、台數，並上排行榜。密碼經加密雜湊儲存。</small><button class="btn ghost" data-x="close">取消</button>`);
+  send({ k: 'authnonce' })
 }
 async function lbDlg() {
   openDlg('lb', `<h3>🏆 排行榜</h3><div id="lbBody" class="lb">載入中…</div><button class="btn ghost" data-x="close">關閉</button>`);
