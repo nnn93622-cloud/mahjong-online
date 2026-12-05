@@ -279,14 +279,14 @@ function layout() {
   const mw = Math.min(30, Math.max(18, hw * .62));
   if (port) {
     hw = Math.min(46, (W - 30) / 9.7);
-    const handH = hw * 1.36 * 2 + hw * .9 + 22, infoH = mw * 1.36 + 14, oppH = 100;
-    S = Math.min(W - 18, H - 36 - oppH - handH - infoH - 22);
+    const handH = hw * 1.36 * 2 + hw * .9 + 22, infoH = mw * 1.36 + 14, oppH = 100, actH = 84;
+    S = Math.min(W - 18, H - 36 - oppH - handH - infoH - actH - 22);
     ow = Math.min(15, Math.max(9, (W / 3 - 14) / 9));
   } else {
     compact = H < 600;
     hw = Math.min(hw, H / (compact ? 12.5 : 11));
-    const handH = hw * 1.36 * 1.55 + 18, infoH = compact ? 0 : mw * 1.36 + 12, topH = compact ? 0 : 84;
-    S = Math.min(H - (compact ? 30 : 36) - topH - handH - infoH - 22, W - 300);
+    const handH = hw * 1.36 * 1.55 + 18, infoH = compact ? 0 : mw * 1.36 + 12, topH = compact ? 0 : 84, actH = compact ? 64 : 80;
+    S = Math.min(H - (compact ? 30 : 36) - topH - handH - infoH - actH - 22, W - 300);
     const col = (W - S) / 2 - 16; ow = Math.min(20, Math.max(9, col / 17));
   }
   S = Math.max(200, Math.floor(S));
@@ -360,7 +360,8 @@ function render() {
       acts = `<div class="tgts">${CATN.map((n, i) => `<button class="btn gold" data-a="cat" data-v="${i}">${n}</button>`).join('')}</div>`;
     } else if (mode === 'tsumo') {
       ban = req.kb ? '槓上開花！可以自摸' : '可以自摸胡牌！';
-      acts = `<button class="ab hu" data-a="tsumo" data-v="1">胡<small>自摸</small></button><button class="ab guo" data-a="tsumo" data-v="0">過</button>`;
+      const tw = g.dw >= 0 ? tile(g.dw, 'mini') : '';
+      acts = `<button class="ab hu" data-a="tsumo" data-v="1">胡<small>自摸</small>${tw}</button><button class="ab guo" data-a="tsumo" data-v="0">過</button>`;
     } else if (mode === 'kong') {
       ban = '可以槓牌！';
       acts = req.opts.map((o, i) => `<button class="ab gang" data-a="kong" data-v="${i}">槓<small>${esc(tname(o.t))}</small></button>`).join('') + `<button class="ab guo" data-a="kong" data-v="-1">過</button>`;
@@ -369,13 +370,20 @@ function render() {
       if (req.canTing) acts = `<button class="ab ting ${ui.ting ? 'on' : ''}" data-a="ting">聽</button>`;
     } else if (mode === 'claim') {
       ban = req.rob ? `${esc(G.names[req.from])} 加槓【${tname(ty(req.id))}】，可以搶槓胡！` : `${esc(G.names[req.from])} 打出【${tname(ty(req.id))}】`;
+      const ct = tile(req.id, 'mini');
       if (ui.chi && req.chi) acts = req.chi.map((c, i) => `<button class="chiopt" data-a="chi" data-v="${i}">${[req.id, ...c].sort((a, b) => ty(a) - ty(b)).map(id => tile(id)).join('')}</button>`).join('') + `<button class="ab guo" data-a="chiback">返回</button>`;
-      else acts = (req.hu ? `<button class="ab hu" data-a="claim" data-v="hu">胡</button>` : '') + (req.kong ? `<button class="ab gang" data-a="claim" data-v="kong">槓</button>` : '') + (req.pong ? `<button class="ab peng" data-a="claim" data-v="pong">碰</button>` : '') + (req.chi ? `<button class="ab chi" data-a="chi0">吃</button>` : '') + `<button class="ab guo" data-a="claim" data-v="pass">過</button>`;
+      else {
+        const lab = (v, cls, name) => `<button class="ab ${cls}" data-a="claim" data-v="${v}">${name}${ct}</button>`;
+        acts = `<span class="claim-src">${req.rob ? '加槓' : '打出'}${ct}</span>` +
+          (req.hu ? lab('hu', 'hu', '胡') : '') + (req.kong ? lab('kong', 'gang', '槓') : '') + (req.pong ? lab('pong', 'peng', '碰') : '') +
+          (req.chi ? `<button class="ab chi" data-a="chi0">吃${ct}</button>` : '') +
+          `<button class="ab guo" data-a="claim" data-v="pass">過</button>`;
+      }
     }
   } else if (p && ui.answered === p.pid) ban = '等待其他玩家…';
   else if (g.phase.startsWith('x')) { const w = [0, 1, 2, 3].filter(s => !g.sel[s]).length; if (g.msg) ban = g.msg }
   const tm = p && p.timed && ui.answered !== p.pid && p.req.t !== 'next'; // 真人 ≥ 2 位：輪到我的每一步都有倒數
-  $('#acts').innerHTML = acts; $('#banner').innerHTML = esc(ban.replace(/&amp;/g, '&')) + (tm ? '<span class="tcd">⏱ <b id="tcdN"></b></span><i class="tline"><b></b></i>' : ''); $('#banner').classList.toggle('timed', !!tm);
+  $('#acts').innerHTML = acts; $('#banner').innerHTML = esc(ban.replace(/&amp;/g, '&')) + (tm ? '<span class="tcd">⏱ <b id="tcdN"></b></span><i class="tline"><b></b></i>' : ''); $('#banner').classList.toggle('timed', !!tm); $('#mine').classList.toggle('claiming', mode === 'claim');
   renderSettle();
   tick();
 }
@@ -433,6 +441,7 @@ function handleEvents(evs, first) {
     if (e.k === 'deal') { SND.deal(); ui.prevDisc = [0, 0, 0, 0]; ui.got = new Set(); ui.prevHand = hand.slice(); $('#ovl').classList.add('hide') }
     else if (e.k === 'draw') { SND.pickup(e.seat === G.you); if (e.seat !== G.you) bump(e.seat) }
     else if (e.k === 'discard') { SND.tile(); if (e.ting) setTimeout(() => { callout(e.seat, '聽', 'ting'); SND.claim('ting') }, 250) }
+    else if (e.k === 'autohu') { toast('自動胡牌', 2200); callout(e.seat, '自動胡牌', 'hu'); SND.claim('hu') }
     else if (e.k === 'claim') { const m = { chi: ['吃', 'chi'], pong: ['碰', 'peng'], kong: ['槓', 'gang'], hu: ['胡', 'hu'] }[e.a]; if (m) { callout(e.seat, m[0], m[1]); if (e.a === 'kong') { SND.kong(); shake() } else if (e.a !== 'hu') SND.claim(e.a) } }
     else if (e.k === 'flower') { SND.tile(); callout(e.seat, '補花', 'ting') }
     else if (e.k === 'swap') { SND.swap(); const prev = new Set(ui.prevHand || []); ui.got = new Set(hand.filter(x => !prev.has(x))); setTimeout(() => { ui.got = new Set(); }, 1700) }

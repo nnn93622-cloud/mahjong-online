@@ -68,7 +68,13 @@ class Game {
   }
   chk() { if (this.dead) throw new Aborted('aborted') }
   async sleep(ms) { this.chk(); if (this.speed) await new Promise(r => setTimeout(r, ms * this.speed)); this.chk() }
-  async ask(seat, req) { this.chk(); const v = await this.io.decide(seat, req); this.chk(); return v }
+  canAutoHu(seat, req) { return !!(this.S.lk[seat] && (req.t === 'tsumo' || (req.t === 'claim' && req.hu))) }
+  autoHuAns(req) { return req.t === 'tsumo' ? true : { a: 'hu' } }
+  async ask(seat, req) {
+    this.chk();
+    if (this.canAutoHu(seat, req)) { this.ev({ k: 'autohu', seat, t: req.t, rob: !!req.rob, id: req.id }); return this.autoHuAns(req) }
+    const v = await this.io.decide(seat, req); this.chk(); return v
+  }
   upd() { this.io.update && this.io.update() }
   ev(e) { this.io.event && this.io.event(e) }
   msg(m) { this.S.msg = m; this.upd() }
@@ -92,7 +98,7 @@ class Game {
   }
   aiSkip2(seat) { return AI2.handShanten(this.S.h[seat]) <= SKIP_SHANTEN }
   // ===== 逾時自動出牌（真人 ≥ 2 位時每步 15 秒；超過就由伺服器代做「最安全」的動作）=====
-  // 打牌：剛摸進的牌（沒有就打最右邊的牌）；吃碰槓胡：不要（pass）；暗槓／加槓：不槓；自摸：不胡（pass）；
+  // 打牌：剛摸進的牌（沒有就打最右邊的牌）；吃碰槓胡：不要（pass），但已聽且可胡則自動胡；暗槓／加槓：不槓；自摸：不胡，已聽則自動胡；
   // 換牌：交出最孤立的 4 張；莊家第二階段：不換；選牌類：照電腦的建議。
   timeoutAct(seat, req) {
     const S = this.S, h = S.h[seat];
@@ -101,9 +107,9 @@ class Game {
         if (S.cur === seat && S.dw >= 0 && h.includes(S.dw)) return { id: S.dw, ting: false };
         const r = [...h].sort((a, b) => ty(a) - ty(b) || a - b); return { id: r[r.length - 1], ting: false }
       }
-      case 'claim': return { a: 'pass' };
+      case 'claim': return (req.hu && S.lk[seat]) ? { a: 'hu' } : { a: 'pass' };
       case 'kong': return -1;
-      case 'tsumo': return false;
+      case 'tsumo': return !!S.lk[seat];
       case 'pick': return this.isolatedPick(seat, req.c);
       case 'target': return req.canSkip ? -1 : req.opts[0];
       default: return this.ai(seat, req)
@@ -207,7 +213,16 @@ class Game {
     const S = this.S, order = [1, 2, 3].map(k => (t + k) % 4), cand = order.filter(s => win([...S.h[s], id]));
     if (!cand.length) return false;
     const req = { t: 'claim', id, from: t, hu: 1, rob: 1 };
-    const ans = await Promise.all(cand.map(s => this.hum(s) ? this.ask(s, req) : Promise.resolve(this.ai(s, req))));
+    const ans = [];
+    for (const s of cand) {
+      if (!this.hum(s)) ans.push(this.ai(s, req));
+      else if (this.canAutoHu(s, req)) ans.push(await this.ask(s, req)); // ask() 會自動胡並送 autohu，不必再問後面的人也能先記入
+      else ans.push(null);
+    }
+    const firstHu = ans.findIndex(a => a && a.a === 'hu');
+    const need = cand.map((s, i) => i).filter(i => ans[i] == null && this.hum(cand[i]) && (firstHu < 0 || i < firstHu));
+    const got = await Promise.all(need.map(i => this.ask(cand[i], req)));
+    need.forEach((i, j) => ans[i] = got[j]);
     const k = cand.findIndex((s, i) => ans[i] && ans[i].a === 'hu'); if (k < 0) return false;
     const s = cand[k]; S.h[t] = S.h[t].filter(x => x !== id); S.h[s].push(id); S.ld = id;
     this.ev({ k: 'claim', seat: s, a: 'hu', id }); await this.end(s, '搶槓', t); return true
@@ -332,9 +347,12 @@ class Game {
         const rank = a => !a ? 0 : a.a === 'hu' ? 3 : (a.a === 'pong' || a.a === 'kong') ? 2 : a.a === 'chi' ? 1 : 0;
         const maxR = r => r.hu ? 3 : (r.pong || r.kong) ? 2 : r.chi ? 1 : 0;
         const ans = {};
-        for (const s of cand) if (!this.hum(s)) ans[s] = this.ai(s, reqs[s]);
+        for (const s of cand) {
+          if (!this.hum(s)) ans[s] = this.ai(s, reqs[s]);
+          else if (this.canAutoHu(s, reqs[s])) ans[s] = await this.ask(s, reqs[s]); // 已聽：自動胡，讓後面的 need 過濾能尊重優先序
+        }
         // 只詢問有可能改變結果的真人
-        const need = cand.filter(s => this.hum(s) && !cand.some(q => ans[q] && (rank(ans[q]) > maxR(reqs[s]) || (rank(ans[q]) === maxR(reqs[s]) && order.indexOf(q) < order.indexOf(s)))));
+        const need = cand.filter(s => this.hum(s) && ans[s] == null && !cand.some(q => ans[q] && (rank(ans[q]) > maxR(reqs[s]) || (rank(ans[q]) === maxR(reqs[s]) && order.indexOf(q) < order.indexOf(s)))));
         const got = await Promise.all(need.map(s => this.ask(s, reqs[s])));
         need.forEach((s, i) => ans[s] = got[i]);
         let best = null;

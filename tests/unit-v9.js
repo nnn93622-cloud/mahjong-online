@@ -14,9 +14,10 @@ function mulberry(a) { return () => { a |= 0; a = a + 0x6D2B79F5 | 0; let t = Ma
   // ---------- 逾時自動動作 ----------
   await ok('逾時：打牌 → 剛摸進的牌', () => { const g = mk(); const S = g.S; S.cur = 1; S.h[1] = [T(0), T(5), T(9), T(30)]; S.dw = T(5); assert.deepStrictEqual(g.timeoutAct(1, { t: 'discard' }), { id: T(5), ting: false }) });
   await ok('逾時：打牌（沒有剛摸進的牌，例如剛碰完）→ 最右邊的牌（排序後最大）；不會喊聽', () => { const g = mk(); const S = g.S; S.cur = 1; S.dw = -1; S.h[1] = [T(30), T(0), T(9), T(18)]; const r = g.timeoutAct(1, { t: 'discard', canTing: true }); assert.deepStrictEqual(r, { id: T(30), ting: false }) });
-  await ok('逾時：吃碰槓胡 → 過（連胡也過）；暗槓／加槓 → 不槓；自摸 → 過', () => {
+  await ok('逾時：未聽時吃碰槓胡 → 過（連胡也過）；暗槓／加槓 → 不槓；自摸 → 過', () => {
     const g = mk(); assert.deepStrictEqual(g.timeoutAct(1, { t: 'claim', id: 1, from: 0, hu: 1, pong: 1 }), { a: 'pass' });
-    assert.deepStrictEqual(g.timeoutAct(1, { t: 'claim', id: 1, from: 0, chi: [[1, 2]] }), { a: 'pass' }); assert.strictEqual(g.timeoutAct(1, { t: 'kong', opts: [{}] }), -1); assert.strictEqual(g.timeoutAct(1, { t: 'tsumo' }), false) });
+    assert.deepStrictEqual(g.timeoutAct(1, { t: 'claim', id: 1, from: 0, chi: [[1, 2]] }), { a: 'pass' }); assert.strictEqual(g.timeoutAct(1, { t: 'kong', opts: [{}] }), -1); assert.strictEqual(g.timeoutAct(1, { t: 'tsumo' }), false);
+    g.S.lk[1] = 1; assert.deepStrictEqual(g.timeoutAct(1, { t: 'claim', id: 1, from: 0, hu: 1 }), { a: 'hu' }); assert.strictEqual(g.timeoutAct(1, { t: 'tsumo' }), true) });
   await ok('逾時：換牌 → 交出最孤立的 4 張（合法、孤張優先、不拆對子／順子）', () => {
     const g = mk(); g.S.h[1] = [T(0), T(1), T(2), T(3, 0), T(3, 1), T(9), T(10), T(11), T(18), T(19), T(20), T(27), T(30), T(33), T(12, 0), T(12, 1)];
     const p = g.timeoutAct(1, { t: 'pick', c: null }); assert(okSel(g.S.h[1], p, null)); assert(p.map(ty).includes(27) && p.map(ty).includes(30) && p.map(ty).includes(33), '孤張字牌要先交'); assert(!p.map(ty).includes(12), '不拆對子') });

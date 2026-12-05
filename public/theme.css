@@ -309,7 +309,32 @@ html:has(body.legal-body),body.legal-body{overflow:auto;height:auto;-webkit-user
 #banner .tline b{display:block;height:100%;width:100%;background:var(--tc,#6fe39a)}
 #banner.timed.hot{animation:tmhot3 .5s infinite alternate}
 @keyframes tmhot3{to{box-shadow:0 0 0 2px #ff6b5e,0 8px 24px #ff6b5e66}}
-#acts{bottom:calc(100% + 84px)}
+/* 動作列／提示改走 #mine 文件流，不再浮在牌河上擋住上家／對家剛打出的牌 */
+#banner{position:relative;bottom:auto;left:auto;transform:none;margin:4px 8px 0;max-width:min(96vw,720px);z-index:4}
+#acts{position:relative;bottom:auto;right:auto;transform:none;justify-content:center;align-items:center;flex-wrap:wrap;width:100%;max-width:100%;margin:2px 0 4px;z-index:6;gap:8px}
+.port #acts{right:auto;transform:none;width:100%}
+#acts:empty,#banner:empty{display:none}
+#mine.claiming #acts{padding:4px 6px 2px}
+.claim-src{display:inline-flex;align-items:center;gap:6px;padding:4px 10px 4px 6px;background:#000a;border:1px solid #f2c14e88;border-radius:12px;color:#ffe9a3;font-weight:800;font-size:14px}
+.claim-src .tl,.ab .tl.mini{--w:calc(var(--hw)*0.72);flex:none;pointer-events:none;margin-top:2px}
+.ab{gap:2px}
+.ab .tl.mini{--w:calc(var(--hw)*0.55)}
+.port .ab{width:58px;height:58px;font-size:24px}
+.port .ab.hu{width:68px;height:68px;font-size:28px}
+#mine.claiming .ab{width:auto;min-width:62px;height:auto;min-height:66px;border-radius:16px;padding:6px 8px 5px}
+#mine.claiming .ab.hu{min-width:74px;min-height:74px}
+#mine.claiming .ab.guo{min-width:52px;min-height:52px}
+/* 剛打出的牌：加粗高亮＋箭頭，蓋過旁邊標籤 */
+.pond{z-index:1}
+.pond .tl{position:relative}
+.pond .tl.last{outline:3px solid #ffd54f;outline-offset:2px;box-shadow:0 0 0 2px #fff,0 0 14px 4px #ffd54f,0 0 24px #ff5a4f88;z-index:8;transform:scale(1.14);animation:lastp .7s infinite alternate}
+.pond .tl.last:after{content:"";position:absolute;left:50%;top:-13px;transform:translateX(-50%);width:0;height:0;border-left:7px solid transparent;border-right:7px solid transparent;border-top:8px solid #ffd54f;filter:drop-shadow(0 0 3px #000);z-index:9;pointer-events:none}
+@keyframes lastp{to{outline-color:#ff5a4f;box-shadow:0 0 0 2px #fff,0 0 18px 5px #ff5a4f,0 0 28px #ffd54f88}}
+#sq{z-index:1;overflow:visible}
+#callouts{z-index:2}
+.opp{z-index:0}
+.port #board{row-gap:10px;padding-top:8px}
+
 
 /* 開私人房：底台／將數 */
 .cr-list,.cr-sets{display:flex;flex-direction:column;gap:8px;width:100%}
