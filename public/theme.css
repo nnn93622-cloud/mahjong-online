@@ -235,3 +235,18 @@ input[type=checkbox]{accent-color:#4a9a74;width:20px;height:20px;padding:0}
 .acct .btn{white-space:nowrap}
 @media (max-width:900px){.acct .ac-row.guest{padding-left:12px;gap:8px}.acct .btn{padding:8px 12px}}
 #wait.tier .rc-l{display:none}
+
+.vn-stakes{display:flex;align-items:baseline;gap:3px;margin-top:6px;font-family:var(--serif);line-height:1}
+.vn-stakes b{font-size:22px;font-weight:900;color:var(--ac)}
+.vn-stakes i{font-style:normal;font-size:11px;font-weight:700;color:var(--ac);opacity:.85;margin:0 1px}
+.vn-stakes em{font-style:normal;font-size:16px;color:#fff6;margin:0 4px;font-weight:700}
+.vn-min{display:inline-block;margin-top:6px;font-size:11px;font-weight:700;color:var(--mute);letter-spacing:.5px}
+.vn.lock .vn-stakes b,.vn.lock .vn-stakes i{color:#8a968f}
+.vn-chips{display:none}
+.coinres{flex-direction:column;gap:6px;text-align:center;padding:12px 16px}
+.coinres .cr-eq{font-size:15px;color:#ffe9a3}.coinres .cr-eq b{font-size:20px;color:#fff}
+.coinres .cr-eq small{display:inline;margin-left:6px;color:var(--mute);font-size:12px}
+.coinres .cr-who{font-size:13px;color:#d6e3db}
+.coinres .cr-me{font-size:15px}.coinres .cr-me b{font-size:18px}
+.coinres.p .cr-me b:first-child{color:#69f0ae}.coinres.n .cr-me b:first-child{color:#ff8a80}
+@media (max-width:900px){.vn-stakes b{font-size:18px}}

@@ -114,10 +114,10 @@ class Accounts {
   // ---- 遊戲幣（虛擬點數）----
   ref(x) { return x && x.uid ? { uid: x.uid } : x && validGid(x.gid) ? { gid: x.gid } : null }
   async coins(x) { const r = this.ref(x); if (!r) return null; const w = await this.db.getCoins(r); return w ? w.coins : null }
-  // 依既有計分 delta（點）× 場館每點幣值結算；輸家最多扣到 0。回傳 {raw, applied, bal, capped}
-  async settleHand(x, delta, tier) {
-    const r = this.ref(x); if (!r || !tier) return null; const w = await this.db.getCoins(r); if (!w) return null;
-    const st = COINS.settle(w.coins, delta, tier); if (st.applied) await this.db.addCoins(r, st.applied); return st
+  // 把本局已算好的幣加減寫入錢包（損失已在 coins.settleTable 封頂）。回傳 {before, after}
+  async applyCoins(x, delta) {
+    const r = this.ref(x); if (!r || !delta) return null;
+    return this.db.addCoins(r, delta)
   }
   // 餘額不足最低場時的免費補給：訪客補回 1000；會員每 24 小時一次 +1000
   async refill(x, now = Date.now()) {

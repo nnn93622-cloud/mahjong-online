@@ -44,7 +44,7 @@ const AID = { pick: 400, target: 600, cat: 400, discard: 650, claim: 0, kong: 30
 function newCode() { for (; ;) { const c = String(1000 + crypto.randomInt(9000)); if (!rooms.has(c)) return c } }
 function roomInfo(r, tok) {
   const T = r.tier ? COINS.tierOf(r.tier) : null;
-  return { code: r.code, started: r.started, chi: r.chi, host: r.host === tok, tier: T ? { id: T.id, name: T.name, stake: T.stake, min: T.min } : null, auto: r.autoAt ? Math.max(0, r.autoAt - Date.now()) : 0,
+  return { code: r.code, started: r.started, chi: r.chi, host: r.host === tok, tier: T ? { id: T.id, name: T.name, base: T.base, tai: T.tai, min: T.min } : null, auto: r.autoAt ? Math.max(0, r.autoAt - Date.now()) : 0,
     seats: r.seats.map((x, i) => x ? { name: x.name, av: x.av, ai: !x.tok, acct: !!x.uid, on: x.tok ? isOn(x.tok) : true, you: x.tok === tok, host: x.tok === r.host, seat: i } : null) }
 }
 function isOn(tok) { const s = sessions.get(tok); return !!(s && s.ws && s.ws.readyState === 1) }
@@ -59,7 +59,7 @@ function pushState(r) {
     r.seats.forEach((x, i) => {
       if (!x.tok) return; const s = sessions.get(x.tok); if (!s || !s.ws) return;
       const p = r.prompts.get(i);
-      send(s.ws, { k: 'st', you: i, tier: r.tier ? (({ id, name, stake }) => ({ id, name, stake }))(COINS.tierOf(r.tier)) : null, coin: r.coinRes ? r.coinRes[i] || null : null, g: r.game.view(i), names, avs: r.seats.map(y => y.av), ai: r.seats.map(y => !y.tok || !isOn(y.tok)), ev, prompt: p ? { pid: p.pid, req: p.req, left: Math.max(0, p.deadline - Date.now()) } : null })
+      send(s.ws, { k: 'st', you: i, tier: r.tier ? (({ id, name, base, tai }) => ({ id, name, base, tai }))(COINS.tierOf(r.tier)) : null, coin: r.coinRes ? r.coinRes[i] || null : null, g: r.game.view(i), names, avs: r.seats.map(y => y.av), ai: r.seats.map(y => !y.tok || !isOn(y.tok)), ev, prompt: p ? { pid: p.pid, req: p.req, left: Math.max(0, p.deadline - Date.now()) } : null })
     })
   })
 }
@@ -112,16 +112,23 @@ function bindSession(s, ws) {
 }
 
 // ===== 戰績：每局結束記到有登入帳號的座位（電腦、訪客不記） =====
+async function settleCoins(r, res, tier) {
+  const bals = [0, 1, 2, 3].map(() => null);
+  for (let s = 0; s < 4; s++) { const x = r.seats[s]; if (x && x.tok && (x.uid || x.gid)) bals[s] = await accounts.coins(x) }
+  const st = COINS.settleTable(bals, res, tier);
+  const pub = { tai: st.tai, dealerTai: st.dealerTai, pay: st.pay, base: st.base, perTai: st.perTai, howKind: st.howKind, how: st.how, from: st.from, w: st.w, formula: st.formula, payers: st.payers };
+  for (let s = 0; s < 4; s++) {
+    const x = r.seats[s];
+    if (x && x.tok && (x.uid || x.gid) && st.applied[s]) await accounts.applyCoins(x, st.applied[s]).catch(e => console.error('applyCoins', e.message));
+    if (r.coinRes) r.coinRes[s] = { ...pub, d: st.applied[s], raw: st.raw[s], bal: st.balsAfter[s], capped: st.capped[s] || st.payers.some(p => p.capped) };
+    const ss = x && x.tok && sessions.get(x.tok); if (ss) sendWallet(ss);
+  }
+  pushState(r);
+}
 function recordHand(r) {
   const res = r.game && r.game.S.res; if (!res) return;
   const tier = r.tier ? COINS.tierOf(r.tier) : null;
-  if (tier) r.seats.forEach((x, s) => { // 遊戲幣：既有每家得失點數 × 場館每點幣值；電腦不結算
-    if (!x || !x.tok || !(x.uid || x.gid)) return;
-    accounts.settleHand(x, res.delta[s] | 0, tier).then(st => {
-      if (!st || !r.coinRes) return; r.coinRes[s] = { d: st.applied, raw: st.raw, bal: st.bal, capped: st.capped };
-      const ss = sessions.get(x.tok); if (ss) sendWallet(ss); pushState(r)
-    }).catch(e => console.error('coins', e.message))
-  });
+  if (tier) settleCoins(r, res, tier).catch(e => console.error('coins', e.message));
   r.seats.forEach((x, s) => {
     if (!x || !x.uid) return;
     const win = res.w === s, how = res.how;

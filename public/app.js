@@ -126,7 +126,7 @@ function renderWallet() {
       <span class="vn-img" style="background-image:url(${t.img})"></span>
       ${lock ? `<span class="vn-lk"><svg viewBox="0 0 24 24" width="15" height="15" fill="currentColor"><path d="M17 9V7a5 5 0 0 0-10 0v2H5v12h14V9h-2zm-8-2a3 3 0 0 1 6 0v2H9V7zm4 9.7V18h-2v-1.3a2 2 0 1 1 2 0z"/></svg></span><span class="vn-rb">再差 ${fmt(need)} 幣</span>` : ''}
       <span class="vn-body"><b class="vn-name">${esc(t.name)}</b><small class="vn-sub">${esc(t.sub)}</small>
-        <span class="vn-chips"><i>每點 ${fmt(t.stake)} 幣</i><i>${fmt(t.min)} 幣起</i></span></span>
+        <span class="vn-stakes"><b>${fmt(t.base)}</b><i>底</i><em>/</em><b>${fmt(t.tai)}</b><i>台</i></span><span class="vn-min">${fmt(t.min)} 幣起</span></span>
       ${lock ? '' : `<span class="vn-go">入座 <svg viewBox="0 0 24 24" width="13" height="13" fill="currentColor"><path d="M8 5v14l11-7z"/></svg></span>`}</button>`
   }).join('');
   const rf = $('#refillBox'); if (rf) {
@@ -177,7 +177,7 @@ function shareUrl() { return location.origin + '/?room=' + R.code }
 function renderWait() {
   if (!R) return;
   const T = R.tier; $('#wait').classList.toggle('tier', !!T);
-  $('#rcode').textContent = T ? '公開桌' : R.code; $('#rmPill').innerHTML = T ? `<b>${esc(T.name)}</b><span>每點 ${fmt(T.stake)} 幣・${fmt(T.min)} 幣起</span>` : `<b>好友房</b><span>台灣16張 · 三階段換牌</span>`;
+  $('#rcode').textContent = T ? '公開桌' : R.code; $('#rmPill').innerHTML = T ? `<b>${esc(T.name)}</b><span>${fmt(T.base)} / ${fmt(T.tai)}　${fmt(T.min)} 幣起</span>` : `<b>好友房</b><span>台灣16張 · 三階段換牌</span>`;
   $('#wAuto').classList.toggle('hide', !T); if (T) { waitAuto = Date.now() + R.auto; tickAuto() }
   $('#seats').innerHTML = R.seats.map((x, i) => x ? `<div class="seat full"><img src="${avImg(x.av)}" alt=""><b>${esc(x.name)}</b>${x.acct ? '<span class="tag" style="background:#9ccc65">會員</span>' : ''}${x.host ? '<span class="tag">房主</span>' : ''}${x.you ? '<span class="tag" style="background:#4fc3f7">你</span>' : ''}${!x.on ? '<span class="tag off">離線</span>' : ''}</div>` : `<div class="seat"><div class="ph">🤖</div><span>等待加入…</span><small style="opacity:.6">開始後由電腦補位</small></div>`).join('');
   $('#optChi').checked = R.chi; $('#optChi').disabled = !R.host; $('#optChiL').classList.toggle('hide', !!T);
@@ -238,7 +238,7 @@ function render() {
   const myP = p && ui.answered !== p.pid ? p : null;
   $('#hRound').textContent = `${WN[g.rw]}風${WN[g.hi]}局`;
   $('#hInfo').textContent = `莊：${G.names[g.dealer]}${g.run ? ' 連' + g.run : ''}`;
-  $('#hCode').textContent = G.tier ? G.tier.name + '・每點 ' + fmt(G.tier.stake) + ' 幣' : R ? '房號 ' + R.code : '';
+  $('#hCode').textContent = G.tier ? G.tier.name + '・' + fmt(G.tier.base) + ' / ' + fmt(G.tier.tai) : R ? '房號 ' + R.code : '';
   if (G.tier && W.coins != null) $('#hCoin').textContent = '🪙 ' + fmt(W.coins); else $('#hCoin').textContent = '';
   for (let r = 1; r < 4; r++) $('#o' + r).innerHTML = oppHTML(seatAt(r));
   for (let r = 0; r < 4; r++) {
@@ -381,7 +381,19 @@ function renderSettle() {
     h += `<div class="chips ${an ? 'anim' : ''}">${items.map(([n, x], i) => `<span class="chip" style="--d:${i * .18}s">${esc(x)} ${n}台</span>`).join('')}<span class="chip tot" style="--d:${items.length * .18}s">共 <b id="taiN" data-n="${r.tai + (r.dealerTai || 0)}">${an ? 0 : r.tai + (r.dealerTai || 0)}</b> 台${r.from >= 0 ? `・${r.how === '榮胡' ? '放槍' : '付台'}：${esc(G.names[r.from])}` : ''}</span></div>`;
   } else h += `<h2>流局</h2><div style="text-align:center;opacity:.85">牌摸完了，莊家連莊</div>`;
   h += `<div class="scores">${[0, 1, 2, 3].map(s => `<div class="sc1 ${s === r.w ? 'w' : ''}"><img src="${avImg(G.avs[s])}" alt=""><b>${esc(G.names[s])}</b><span class="d ${r.delta[s] > 0 ? 'p' : r.delta[s] < 0 ? 'n' : ''}">${r.delta[s] > 0 ? '+' : ''}${r.delta[s]}</span><span>總分 ${g.sc[s]}</span></div>`).join('')}</div>`;
-  if (G.tier) { const c = G.coin; h += c ? `<div class="coinres ${c.d > 0 ? 'p' : c.d < 0 ? 'n' : ''}"><span>🪙 本局 <b>${c.d > 0 ? '+' : ''}${fmt(c.d)}</b> 幣</span><small>每點 ${fmt(G.tier.stake)} 幣${c.capped ? '・餘額見底，最多輸到 0' : ''}</small><span>餘額 <b>${fmt(c.bal)}</b></span></div>` : `<div class="coinres"><small>幣結算中…</small></div>` }
+  if (G.tier) {
+    const c = G.coin;
+    if (!c) h += `<div class="coinres"><small>幣結算中…</small></div>`;
+    else {
+      const who = c.howKind === 'draw' ? '流局，幣不動' : c.howKind === 'ron' ? `放槍：${esc(G.names[c.from] || '')} 付 ${fmt(c.pay)}` : `自摸：其餘三家各付 ${fmt(c.pay)}`;
+      const cap = (c.payers || []).filter(p => p.capped).map(p => `${esc(G.names[p.s])}只付了 ${fmt(-p.applied)}`).join('、');
+      h += `<div class="coinres ${c.d > 0 ? 'p' : c.d < 0 ? 'n' : ''}">
+        <div class="cr-eq">${c.howKind === 'draw' ? '流局' : `底 ${fmt(c.base)} + ${fmt(c.tai)} 台 × ${fmt(c.perTai)} = <b>${fmt(c.pay)}</b>`}${c.dealerTai ? `<small>（含莊家／連莊 ${c.dealerTai} 台）</small>` : ''}</div>
+        <div class="cr-who">${who}${cap ? `・${cap}，餘額見底` : (c.capped && c.d < 0 ? '・餘額見底，最多輸到 0' : '')}</div>
+        <div class="cr-me">本局 <b>${c.d > 0 ? '+' : ''}${fmt(c.d)}</b> 幣　餘額 <b>${c.bal == null ? '—' : fmt(c.bal)}</b></div>
+      </div>`
+    }
+  }
   h += `<details><summary style="font-size:13px">查看各家手牌</summary><div class="ohands">${[0, 1, 2, 3].filter(s => s !== r.w).map(s => `<div><b style="width:70px">${esc(G.names[s])}</b>${(g.seats[s].hand || []).map(id => tile(id)).join('')}</div>`).join('')}</div></details>`;
   if (r.setEnd) h += `<div style="text-align:center;font-size:18px;color:var(--gold)">🏁 一將結束！冠軍：${esc(G.names[r.champ])}</div>`;
   h += canNext ? `<button class="btn gold big" data-a="next">下一局 <span id="ncd"></span></button>` : `<div style="text-align:center;opacity:.8">等待其他玩家…</div>`;
