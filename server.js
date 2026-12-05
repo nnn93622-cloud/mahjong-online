@@ -22,7 +22,9 @@ function serve(req, res) {
       .catch(e => { console.error('leaderboard', e.message); res.writeHead(500); res.end('{"error":"db"}') }); return
   }
   if (u === '/api/config') { res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }); return res.end(JSON.stringify({ oauth: publicConfig(OAUTH) })) }
-  if (u === '/leaderboard') u = '/leaderboard.html';
+  if (u === '/leaderboard' || u === '/leaderboard/') u = '/leaderboard.html';
+  if (u === '/privacy' || u === '/privacy/') u = '/privacy.html';
+  if (u === '/terms' || u === '/terms/') u = '/terms.html';
   if (u === '/' ) u = '/index.html';
   if (u === '/CREDITS.md') { const b = fs.readFileSync(path.join(__dirname, 'CREDITS.md')); res.writeHead(200, { 'Content-Type': TYPES['.md'] }); return res.end(b) }
   const f = path.normalize(path.join(PUB, u));
